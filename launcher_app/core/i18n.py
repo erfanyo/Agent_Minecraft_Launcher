@@ -84,15 +84,11 @@ def get_pack(id_) -> dict:
 
 
 # ---- 从目录加载第三方语言包(json)----
-def load_packs_from_dir(directory: str) -> int:
-    """从 directory 加载所有 *.json 语言包(每个文件 = 一个包)。
-    文件格式: {"pack_id": "meme", "name": "玩梗版", "lang": "", "pack": {"打开网站": "点它!"}}
-    或直接 {"pack_id": "meme", "name": "玩梗版", "pack": {...}}。返回加载数量。"""
-    global PACK_DIR
-    PACK_DIR = directory
-    n = 0
+def read_packs_from_dir(directory: str) -> list:
+    """Read language files without touching the active language or pack registry."""
+    packs = []
     if not directory or not os.path.isdir(directory):
-        return n
+        return packs
     for f in sorted(os.listdir(directory)):
         if not f.endswith(".json"):
             continue
@@ -100,10 +96,22 @@ def load_packs_from_dir(directory: str) -> int:
             with open(os.path.join(directory, f), encoding="utf-8") as file:
                 data = json.load(file)
             pid = data.get("pack_id") or os.path.splitext(f)[0]
-            register_pack(pid, data.get("name", pid), data.get("pack", {}),
-                          data.get("lang", ""))
-            n += 1
+            packs.append((pid, data.get("name", pid), data.get("pack", {}), data.get("lang", "")))
         except Exception:
+            continue
+    return packs
+
+
+def load_packs_from_dir(directory: str, *, prepared=None) -> int:
+    """Install packs in filename order, preserving user overrides and plugin registration."""
+    global PACK_DIR
+    PACK_DIR = directory
+    n = 0
+    for entry in read_packs_from_dir(directory) if prepared is None else prepared:
+        try:
+            register_pack(*entry)
+            n += 1
+        except (TypeError, ValueError):
             continue
     return n
 

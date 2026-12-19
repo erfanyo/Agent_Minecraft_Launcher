@@ -6,6 +6,8 @@ Mod 依赖网络解析(离线,读 jar 元数据)——「谁依赖谁」一张�
 - Fabric:jar 内 `fabric.mod.json` 的 `id/name` + `depends`(required)/`suggests`(optional)/`breaks`(incompatible)
 - NeoForge / Forge:`META-INF/neoforge.mods.toml` 或 `META-INF/mods.toml` 的 `[[mods]]`(modId/displayName)
   + `[[dependencies.<modid>]]`(type=required/optional/incompatible, versionRange)
+- Forge 1.12.x:`mcmod.info` 的 `modid/name`，以及启用 `useDependencyInformation` 后的
+  `requiredMods` / `dependencies`；不解析 class 字节码中的 `@Mod` 注解。
 
 产出:一个 `ModGraph`(节点=mod,边=依赖关系),支持正向(我依赖谁)/反向(谁依赖我)/缺失依赖查找。
 
@@ -195,6 +197,50 @@ def _read_mods_toml(zf, name):
             "environment": "unknown"}  # dependency.side is NOT the mod's own environment
 
 
+def _legacy_dependency(value, default_type):
+    """Parse a Forge 1.12 dependency id with optional prefix/version range."""
+    text = str(value or "").strip().rstrip(";")
+    target, _separator, version_range = text.partition("@")
+    target = target.strip()
+    dep_type = default_type
+    if ":" in target:
+        prefix, target = target.rsplit(":", 1)
+        if "required" in prefix.casefold():
+            dep_type = REQUIRED
+    return target.strip(), dep_type, version_range.strip() or "*"
+
+
+def _read_mcmod_info(zf):
+    """Read Forge 1.12.x mcmod.info declarations without parsing Java bytecode."""
+    raw = _read_zip(zf, "mcmod.info")
+    if raw is None:
+        return None
+    try:
+        import json
+        data = json.loads(raw.decode("utf-8", errors="replace"))
+    except Exception:
+        return None
+    mods = data if isinstance(data, list) else data.get("modList", []) if isinstance(data, dict) else []
+    if not mods or not isinstance(mods[0], dict):
+        return None
+    main = mods[0]
+    modid = str(main.get("modid") or main.get("modId") or "")
+    if not modid:
+        return None
+    deps = {}
+    # Forge ignores these three lists unless the metadata opts in. Do not turn
+    # inactive documentation into false missing-dependency warnings.
+    if main.get("useDependencyInformation") is True:
+        for field, default_type in (("requiredMods", REQUIRED), ("dependencies", OPTIONAL)):
+            for value in main.get(field) or []:
+                target, dep_type, version_range = _legacy_dependency(value, default_type)
+                if target and (target not in deps or dep_type == REQUIRED):
+                    deps[target] = (target, dep_type, version_range)
+    return {"loader": "forge", "id": modid, "name": str(main.get("name") or modid),
+            "version": str(main.get("version") or ""), "deps": list(deps.values()),
+            "environment": "unknown"}
+
+
 def read_mod_metadata(jar_path: str) -> dict | None:
     """读一个 jar 的 mod 元数据,返回 {loader,id,name,version,deps:[(modid,type,range)]};
     识别不出(非 mod / 损坏)→ None。jar_path 可能带 .disabled(那也只是改名,仍是 zip,可直接读)。"""
@@ -207,6 +253,7 @@ def read_mod_metadata(jar_path: str) -> dict | None:
                 info = _read_mods_toml(zf, cand)
                 if info:
                     return info
+            return _read_mcmod_info(zf)
     except Exception:
         pass
     return None

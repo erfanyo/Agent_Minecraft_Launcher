@@ -1,7 +1,7 @@
 """Local import interaction with explicit ports; never reads a main window's state."""
 import logging
 import os
-from PySide6.QtWidgets import QInputDialog
+from launcher_app.ui.quick_inputs import ask_text, choose_item
 from launcher_app.core.i18n import t
 from launcher_app.resources.download_jobs import ArchiveImportJob
 from launcher_app.resources.modpack import detect_modpack_format, suggested_instance_id
@@ -46,18 +46,7 @@ class PackImportController:
         if fmt == 'server':
             self.import_server(path)
             return
-        mc_version, loader, instance_id = None, None, None
-        if fmt == 'flat':
-            mc_version, ok = QInputDialog.getText(
-                self.parent, t('导入扁平整合包'), t('该整合包没有清单,请填游戏版本(如 1.20.1):'))
-            if not ok or not mc_version.strip():
-                return
-            mc_version = mc_version.strip()
-            loader, ok = QInputDialog.getItem(
-                self.parent, t('导入扁平整合包') if classic else t('加载器'),
-                t('加载器(可选,跳过=原版):'), ['(原版)', 'fabric', 'forge', 'neoforge'], 0, False)
-            loader = loader if ok and loader != '(原版)' else None
-        elif fmt is None:
+        if fmt is None:
             if classic:
                 task_warning(self.parent, t('导入整合包'),
                              t('无法识别该文件的格式(既不是 Modrinth/CurseForge,也不像实例文件夹 zip)'))
@@ -65,17 +54,59 @@ class PackImportController:
                 task_notice(self.parent, t('拖入文件'),
                             t('无法识别该文件为整合包(Modrinth/CurseForge/实例文件夹 zip)。'))
             return
+        self._start_import(path, fmt, classic)
+
+    def _prompt_text(self, title, prompt, default, callback):
+        inline = getattr(self.parent, "_prompt_pack_import_text", None)
+        if callable(inline) and inline(prompt, default, callback):
+            return
+        value, ok = ask_text(self.parent, title, prompt, default)
+        callback((value or '').strip() if ok else None)
+
+    def _prompt_choice(self, title, prompt, options, callback):
+        inline = getattr(self.parent, "_prompt_pack_import_choice", None)
+        if callable(inline) and inline(prompt, options, callback):
+            return
+        value, ok = choose_item(self.parent, title, prompt, options)
+        callback(value if ok else None)
+
+    def _start_import(self, path, fmt, classic):
+        if fmt == 'flat':
+            def got_version(value):
+                if value is None:
+                    return
+                mc_version = value.strip()
+                if not mc_version:
+                    return
+                def got_loader(loader):
+                    self._finish_import(path, classic, mc_version,
+                                        None if loader in (None, '(原版)') else loader)
+                self._prompt_choice(
+                    t('导入扁平整合包') if classic else t('加载器'),
+                    t('加载器(可选,跳过=原版):'), ['(原版)', 'fabric', 'forge', 'neoforge'],
+                    got_loader)
+            self._prompt_text(
+                t('导入扁平整合包'), t('该整合包没有清单,请填游戏版本(如 1.20.1):'), '', got_version)
+            return
+        self._finish_import(path, classic)
+
+    def _finish_import(self, path, classic, mc_version=None, loader=None, instance_id=None):
         root = self.game_root()
-        if classic:
+        if classic and instance_id is None:
             try:
                 default_id = suggested_instance_id(path)
                 if default_id and os.path.isdir(os.path.join(root, 'versions', default_id)):
-                    instance_id, ok = QInputDialog.getText(
-                        self.parent, t('实例名重复'), t('已存在实例「{v0}」,请为新实例命名:').format(v0=default_id),
-                        text=default_id + '-2')
-                    if not ok or not instance_id.strip():
-                        return
-                    instance_id = instance_id.strip()
+                    def got_name(value):
+                        if value is None:
+                            return
+                        name = value.strip()
+                        if not name:
+                            return
+                        self._finish_import(path, classic, mc_version, loader, name)
+                    self._prompt_text(
+                        t('实例名重复'), t('已存在实例「{v0}」,请为新实例命名:').format(v0=default_id),
+                        default_id + '-2', got_name)
+                    return
             except Exception:
                 logger.debug('Optional import name preflight failed', exc_info=True)
         self.show_status('正在导入整合包...')

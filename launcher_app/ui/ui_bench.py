@@ -77,13 +77,13 @@ def run_once() -> dict:
 
     # 1) 核心 import(PySide6 + main 顶层)
     t0 = time.perf_counter()
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtGui import QGuiApplication
     import main  # 触发模块级:settings/theme_icon/i18n 等 import 链
     out["import_core_s"] = round(time.perf_counter() - t0, 4)
 
-    # 2) QApplication + 全局调色板
+    # 2) QGuiApplication + 全局调色板
     t1 = time.perf_counter()
-    app = QApplication.instance() or QApplication(sys.argv)
+    app = QGuiApplication.instance() or QGuiApplication(sys.argv)
     from launcher_app.ui.ui_style import apply_global_dark_palette
     apply_global_dark_palette(app)
     out["qapp_s"] = round(time.perf_counter() - t1, 4)

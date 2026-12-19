@@ -42,6 +42,19 @@ def test_english_overlay_and_auto_use_english_base(isolated_i18n, monkeypatch):
     assert i18n.t('内存分配') == '内存分配'
 
 
+def test_prefetched_packs_respect_user_overrides(isolated_i18n, tmp_path):
+    directory = str(tmp_path)
+    file = tmp_path / "overlap.json"
+    file.write_text('{"pack":{"label":"bundled"}}', encoding="utf-8")
+    prepared = i18n.read_packs_from_dir(directory)
+    assert "overlap" not in i18n.list_packs()
+    file.write_text('{"pack":{"label":"custom"}}', encoding="utf-8")
+    assert i18n.load_packs_from_dir(directory, prepared=prepared) == 1
+    assert i18n.get_pack("overlap")["pack"]["label"] == "bundled"
+    i18n.load_packs_from_dir(directory)
+    assert i18n.get_pack("overlap")["pack"]["label"] == "custom"
+
+
 def test_audit_rejects_added_or_removed_placeholders():
     entries = [{'zh': '已保存 {name}', 'en': ''}]
     assert audit(entries, {'已保存 {name}': 'Saved'})['placeholder_mismatches']

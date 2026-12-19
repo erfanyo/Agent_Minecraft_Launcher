@@ -4,7 +4,7 @@ from pathlib import Path
 
 import PySide6
 import importlib.util
-from PyInstaller.utils.hooks import collect_all, collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metadata
 
 # Optional system-webview host; never collect QtWebEngine/CEF as a fallback.
 WEB_DATA, WEB_BINARIES, WEB_IMPORTS = [], [], []
@@ -48,8 +48,13 @@ a = Analysis(
     pathex=[],
     binaries=PYSIDE6_BINARIES + EXTERNAL_RUNTIME_BINARIES + WEB_BINARIES,
     datas=[
-        ('AMCL/runtime/llama-cpp/*', 'runtime/llama-cpp'),
+        ('onboarding-images/newbie.png', 'onboarding-images'),
+        ('onboarding-images/veteran.png', 'onboarding-images'),
+        ('docs/siliconflow-tutorial.md', 'docs'),
+        ('docs-assets/siliconflow/*.png', 'docs-assets/siliconflow'),
+        ("launcher_app/ui/workspace/qml/*.qml", "launcher_app/ui/workspace/qml"),
         ('bridge-mod/dist/*.jar', 'bridge-mod'),
+        ('launcher_app/ui/skin_studio/er_fan_yo.png', 'launcher_app/ui/skin_studio'),
         ('icons/*.svg', 'icons'),
         ('icons/grass_block.png', 'icons'),
         ('icons/server_cabinet_dark.png', 'icons'),
@@ -59,9 +64,9 @@ a = Analysis(
         ('THIRD_PARTY.md', '.'),
         ('THIRD_PARTY_NOTICES.md', '.'),
         (str(PYSIDE6_DIR / 'resources' / 'icudtl.dat'), 'PySide6/resources'),
-    ] + [(f'languages/{lang}.json', 'languages') for lang in ('en', 'ja', 'ko', 'fr', 'es', 'ru', 'ar')] + WEB_DATA,
+    ] + [(f'languages/{lang}.json', 'languages') for lang in ('en', 'ja', 'ko', 'fr', 'es', 'ru', 'ar')] + WEB_DATA + copy_metadata("Pillow"),
     hiddenimports=WEB_IMPORTS + SMOKE_IMPORTS + collect_submodules('launcher_app.features'),
-    hookspath=[],
+    hookspath=[str(Path(SPECPATH) / 'tools' / 'pyinstaller_hooks')],
     hooksconfig={},
     runtime_hooks=['tools/pyi_runtime_clean_dll_path.py'],
     excludes=['webview.platforms.qt', 'webview.platforms.cef', 'PySide6.QtWebEngineCore',

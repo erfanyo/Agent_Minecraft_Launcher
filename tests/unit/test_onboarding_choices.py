@@ -1,87 +1,93 @@
-# -*- coding: utf-8 -*-
-"""首次引导:新手/老手左右选择卡 + 游戏目录页文件夹图标。"""
-import os
-import unittest
+"""First-run controls, illustrations, path consent and optional credentials."""
+from pathlib import Path
+from unittest.mock import patch
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import pytest
+from PySide6.QtCore import QObject, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
 
-from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QTextBrowser)
-
-from launcher_app.ui.onboarding import OnboardingDialog, _ChoiceCard
-
-_app = QApplication.instance() or QApplication([])
+from launcher_app.ui.onboarding import OnboardingDialog, PathAssessment
 
 
-class ChoiceCardTests(unittest.TestCase):
-    def setUp(self):
-        self.d = OnboardingDialog()
-
-    def test_two_cards_side_by_side(self):
-        """新手 / 老手 是左右两张卡,不是上下两个单选。"""
-        page0 = self.d.stack.widget(0)
-        self.assertIsInstance(self.d.rb_new, _ChoiceCard)
-        self.assertIsInstance(self.d.rb_old, _ChoiceCard)
-        self.assertIs(self.d.rb_new.parentWidget(), page0)
-        self.assertIs(self.d.rb_old.parentWidget(), page0)
-
-        side_by_side = False
-        for lay in page0.findChildren(QHBoxLayout):
-            widgets = [lay.itemAt(i).widget() for i in range(lay.count())]
-            if self.d.rb_new in widgets and self.d.rb_old in widgets:
-                side_by_side = True
-                break
-        self.assertTrue(side_by_side, "两张卡应在同一个横向布局里")
-
-    def test_card_has_image_placeholder_and_caption(self):
-        card = self.d.rb_new
-        self.assertEqual(card.title.text(), "新手")
-        self.assertTrue(card.subtitle.text(), "应有小字标注")
-        self.assertEqual(self.d.rb_old.title.text(), "老手")
-
-    def test_cards_use_real_illustrations(self):
-        """两张卡应加载 onboarding-images/ 里的透明底插图(而不是占位符)。"""
-        for card in (self.d.rb_new, self.d.rb_old):
-            self.assertIsNotNone(card._source, "应加载真实插图")
-            self.assertFalse(card.image.pixmap().isNull(), "应显示缩放后的图")
-            self.assertEqual(card.image.text(), "", "有图时不该再显示占位文字")
-
-    def test_image_keeps_aspect_ratio(self):
-        card = self.d.rb_new
-        shown = card.image.pixmap()
-        src = card._source
-        self.assertLessEqual(shown.width() / max(shown.height(), 1),
-                             src.width() / max(src.height(), 1) + 0.02)
-
-    def test_missing_image_falls_back_to_placeholder(self):
-        card = _ChoiceCard(
-            "新手", "说明",
-            {"accent": "#1", "border": "#2", "sel": "#3", "base": "#4",
-             "btn_bg": "#5", "text": "#6", "muted": "#7"},
-            image_path="Z:/definitely/not/here.png")
-        self.assertIsNone(card._source)
-        self.assertEqual(card.image.text(), "🖼")
-
-    def test_exclusive_selection(self):
-        self.assertTrue(self.d.rb_new.isChecked())
-        self.assertFalse(self.d.rb_old.isChecked())
-        self.d.rb_old.clicked.emit()               # 点「老手」
-        self.assertFalse(self.d.rb_new.isChecked())
-        self.assertTrue(self.d.rb_old.isChecked())
-        self.d.rb_new.clicked.emit()               # 点回「新手」
-        self.assertTrue(self.d.rb_new.isChecked())
-        self.assertFalse(self.d.rb_old.isChecked())
-
-    def test_folder_icon_on_path_page(self):
-        page1 = self.d.stack.widget(1)
-        icons = [l for l in page1.findChildren(QLabel)
-                 if l.pixmap() is not None and not l.pixmap().isNull()]
-        self.assertTrue(icons, "游戏目录页文字前应有文件夹图标")
-        self.assertFalse(icons[0].pixmap().isNull())
-
-    def test_tutorial_page_still_ok(self):
-        b = self.d.stack.widget(2).findChildren(QTextBrowser)[0]
-        self.assertIn("硅基流动", b.toPlainText())
+@pytest.fixture
+def wizard():
+    app = QApplication.instance() or QApplication([])
+    with patch("launcher_app.ui.onboarding.load_settings", return_value={}):
+        dialog = OnboardingDialog()
+    dialog.show()
+    app.processEvents()
+    yield dialog
+    dialog.close()
+    dialog.deleteLater()
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_illustrated_choices_and_keyboard(wizard):
+    root = wizard.content
+    novice, veteran = [root.findChild(QObject, key) for key in ("newbie", "veteran")]
+    assert novice.parentItem() == veteran.parentItem()
+    assert novice.x() != veteran.x()
+    for item in (novice, veteran):
+        image = item.findChild(QObject, "illustration")
+        assert Path(image.property("source").toLocalFile()).is_file()
+        assert image.property("paintedWidth") > 0 and image.property("paintedHeight") > 0
+        assert item.property("caption")
+    veteran.forceActiveFocus()
+    QTest.keyClick(wizard, Qt.Key_Return)
+    assert not root.property("newbie")
+
+
+def test_optional_ai_and_previous_step(wizard, tmp_path):
+    root = wizard.content
+    root.advance.emit(False)
+    root.setProperty("directory", str(tmp_path))
+    root.setProperty("step", 0)
+    root.advance.emit(False)
+    assert root.property("directory") == str(tmp_path)
+    with patch("launcher_app.ui.onboarding.assess_game_path", return_value=PathAssessment([], [])), patch("launcher_app.ui.onboarding.save_settings") as save, patch("paths.set_game_dir") as use:
+        root.advance.emit(False)
+        assert root.property("step") == 2
+        assert "硅基流动" in root.property("guide")
+        root.advance.emit(False)
+        use.assert_called_once_with(str(tmp_path))
+        assert "ai_api_key" not in save.call_args.args[0]
+        assert wizard.want_tutorial
+
+
+def test_path_requires_explicit_consent_and_edits_invalidate_it(wizard):
+    root = wizard.content
+    root.advance.emit(False)
+    with patch("launcher_app.ui.onboarding.assess_game_path", return_value=PathAssessment([], ["warning"])):
+        root.advance.emit(False)
+        assert root.property("awaitingConfirmation")
+        root.advance.emit(True)
+        assert root.property("step") == 2
+        root.setProperty("step", 1)
+        root.setProperty("directory", "C:/changed")
+        root.advance.emit(False)
+        assert root.property("awaitingConfirmation")
+    with patch("launcher_app.ui.onboarding.assess_game_path", return_value=PathAssessment(["error"], [])):
+        root.advance.emit(True)
+        assert root.property("step") == 1
+
+def test_editing_connection_saves_only_on_finish(wizard, tmp_path):
+    root = wizard.content
+    root.advance.emit(False)
+    root.setProperty("directory", str(tmp_path))
+    with patch("launcher_app.ui.onboarding.assess_game_path", return_value=PathAssessment()), patch("launcher_app.ui.onboarding.save_settings") as save, patch("paths.set_game_dir"):
+        root.advance.emit(False)
+        form = root.findChild(QObject, "connectionForm")
+        form.setProperty("keyText", "test-only")
+        form.edited.emit()
+        save.assert_not_called()
+        root.advance.emit(False)
+        assert save.call_args.args[0]["ai_cloud_api_key"] == "test-only"
+
+
+def test_closing_before_finish_keeps_original_settings(wizard):
+    with patch("launcher_app.ui.onboarding.save_settings") as save, patch("paths.set_game_dir") as use:
+        wizard.content.advance.emit(False)
+        wizard.close()
+        assert not wizard.want_tutorial
+        save.assert_not_called()
+        use.assert_not_called()

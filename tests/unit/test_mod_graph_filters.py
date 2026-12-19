@@ -23,20 +23,13 @@ class ModGraphFilterTests(unittest.TestCase):
 
         dialog = ModDependencyGraphDialog('demo', graph)
         self.addCleanup(dialog.close)
-        edges = {edge_type: item for _source, _target, edge_type, item in dialog._edge_items}
-
-        self.assertFalse(dialog.show_optional.isChecked())
-        self.assertTrue(edges[md.REQUIRED].isVisible())
-        self.assertTrue(edges[md.INCOMPATIBLE].isVisible())
-        self.assertFalse(edges[md.OPTIONAL].isVisible())
-        self.assertFalse(dialog._items['optional-addon'].isVisible())
-        self.assertTrue(dialog._items['required-lib'].isVisible())
-        self.assertIn('2 条依赖关系', dialog.overview.text())
-
-        dialog.show_optional.setChecked(True)
-        self.assertTrue(edges[md.OPTIONAL].isVisible())
-        self.assertTrue(dialog._items['optional-addon'].isVisible())
-        self.assertIn('3 条依赖关系', dialog.overview.text())
+        self.assertFalse(dialog.root.property("optional"))
+        self.assertNotIn("optional-addon", dialog.visible)
+        self.assertIn("required-lib", dialog.visible)
+        self.assertIn("2 条依赖关系", dialog.root.property("summary"))
+        dialog.root.setProperty("optional", True)
+        self.assertIn("optional-addon", dialog.visible)
+        self.assertIn("3 条依赖关系", dialog.root.property("summary"))
 
     def test_installed_optional_target_remains_visible(self):
         graph = md.ModGraph()
@@ -46,8 +39,8 @@ class ModGraphFilterTests(unittest.TestCase):
 
         dialog = ModDependencyGraphDialog('demo', graph)
         self.addCleanup(dialog.close)
-        self.assertTrue(dialog._items['installed-addon'].isVisible())
-        self.assertFalse(dialog._edge_items[0][3].isVisible())
+        self.assertTrue('installed-addon' in dialog.visible)
+        self.assertFalse(dialog.root.property("edges"))
 
 
 if __name__ == '__main__':

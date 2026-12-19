@@ -74,6 +74,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self.events()[-1]['reason'], 'action_declined')
 
     def test_empty_response_after_four_tools_retries_without_replaying(self):
+        self.settings.update(ai_base_url='https://api.deepseek.com/v1', ai_model='deepseek-flash')
         empty = response()
         choice = empty.json.return_value['choices'][0]
         choice['message']['content'] = ''
@@ -90,6 +91,7 @@ class RunTests(unittest.TestCase):
         self.assertTrue(any(e.get('finish_reason') == 'length' for e in self.events()))
 
     def test_ui_sized_reasoning_retries_escape_old_4096_cap(self):
+        self.settings.update(ai_base_url='https://api.deepseek.com/v1', ai_model='deepseek-flash')
         empty = response()
         choice = empty.json.return_value['choices'][0]
         choice['message']['content'] = ''

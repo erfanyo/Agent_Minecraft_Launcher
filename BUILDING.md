@@ -29,20 +29,20 @@ py -V:3.14 -m venv .venv-release
 .\build_release.ps1 -NoSign
 ```
 
-本轮（2026-10-29）暂不发布预装模型 ZIP，使用 `./build_release.ps1 -NoSign -SkipLocalAI`。
-手动 CI 的 `include_local_ai` 缺省为 false；源码与 UI 检查仍完整运行，Windows 标准版和 Linux 包照常验证。本地模型支持和 llama.cpp 运行组件保留，仅跳过 GGUF 下载及预装模型 ZIP；不改模型选型。重新需要时可在手动 CI 勾选该输入。
+标准版 exe 不再内置 llama.cpp 或本地模型；它们放在单独的可选运行包中，由用户按需下载安装。
+本轮（2026-10-29）不发布可选运行包时，使用 `./build_release.ps1 -NoSign -SkipLocalAI`。
+手动 CI 的 `include_local_ai` 缺省为 false；源码与 UI 检查仍完整运行，Windows 标准版和 Linux 包照常验证。本地模型功能保留；需要可选运行包时在手动 CI 勾选该输入。
 
-脚本会依次运行完整测试、准备并校验 llama.cpp 与 bridge-mod、构建 exe、实际启动成品做
-无界面检查，并生成两个 Windows 版本及 `dist/SHA256SUMS.txt`。本地 AI ZIP 会自动下载
-并 SHA256 校验内置模型；因此首次构建这个变体需要额外下载约 530 MB。
+脚本会依次运行完整测试、准备并校验 bridge-mod、构建 exe、实际启动成品做无界面检查，
+并在启用可选包时准备 llama.cpp 与校验过的内置模型，生成 `dist/SHA256SUMS.txt`。可选
+运行包首次构建需要额外下载约 530 MB 模型。
 
-Windows 发布有两个变体：
+Windows 发布有标准版和可选本地 AI 运行包：
 
-- `AgentMinecraftLauncher.exe`：标准版，单文件；首次运行时由启动器在 exe 旁创建 `AMCL`。
-- `AgentMinecraftLauncher-Windows-LocalAI.zip`：解压后包含 exe、`AMCL/models/` 下已校验的
-  内置模型，以及 `CreateDesktopShortcut.bat`。运行 BAT 会在桌面创建快捷方式。快捷方式指向
-  解压目录的绝对位置；移动目录后再次运行 BAT 更新快捷方式。压缩包只包含这个模型文件，
-  不打包开发机的配置、密钥或其他 AMCL 内容。
+- `AgentMinecraftLauncher.exe`：标准版，单文件；不包含 llama.cpp 和本地模型；首次运行时由启动器在 exe 旁创建 `AMCL`。
+- `AgentMinecraftLauncher-Windows-LocalAI-Runtime.zip`：可选运行包，不包含 exe；归档内是
+  `AMCL/runtime/llama-cpp/`、可选的 Vulkan 运行时目录和 `AMCL/models/` 下已校验的内置模型。
+  用户按需下载后解压到 exe 所在目录；压缩包不打包开发机的配置、密钥或其他 AMCL 内容。
 
 Windows 构建流程和包内路径约定记录在本文档，后续参与项目的 agent 应先读本节和
 [`DISTRIBUTION.md`](DISTRIBUTION.md) 及 `tools/build_local_ai_bundle.py`，然后再改发布流程。
@@ -60,8 +60,8 @@ Windows 构建流程和包内路径约定记录在本文档，后续参与项目
 
 - Windows、macOS、Linux：源码导入检查。
 - Windows、macOS、Linux：完整自动测试、Python 文件编译检查，以及普通/150% 缩放的 Qt UI 自动化。
-- Windows 手动任务：使用 Python 3.14.7 构建单文件 exe 和预装本地 AI ZIP，并实际启动
-  标准版成品验证内置资源；模型由包生成脚本单独校验。
+- Windows 手动任务：使用 Python 3.14.7 构建单文件 exe；勾选 `include_local_ai` 时另建
+  llama.cpp + 模型运行包，并实际启动标准版成品验证内置资源；模型由包生成脚本单独校验。
 - Linux 手动任务：在 Ubuntu 22.04 上构建 `onedir`，实际启动成品验证内置资源，
   然后上传 `AgentMinecraftLauncher-linux-x86_64.tar.gz` 和 SHA256 文件。
 

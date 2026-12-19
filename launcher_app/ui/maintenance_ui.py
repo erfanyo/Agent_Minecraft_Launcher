@@ -1,8 +1,7 @@
 """Instance maintenance UI; all writes run through the same service as AI tools."""
+from launcher_app.ui.dialog_buttons import StandardButton
 from launcher_app.core.i18n import t
-from launcher_app.ui.ui_notifications import task_notice, task_warning, inline_notice, inline_warning, action_question
-from launcher_app.ui.task_center import task_question
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit, QComboBox, QMessageBox
+from launcher_app.ui.ui_notifications import inline_notice, inline_warning, action_question
 from launcher_app.core.background_tasks import BackgroundTask
 
 DESCRIPTIONS = {
@@ -15,6 +14,7 @@ DESCRIPTIONS = {
 
 def run(owner, action, **kwargs):
     from launcher_app.instances.instance_maintenance import perform, imported
+    confirmed = kwargs.pop('_confirmed', False)
     if getattr(owner, '_maintenance_task', None) and owner._maintenance_task.is_running:
         inline_notice(owner, t('实例维护'), t('已有维护任务正在执行。'))
         return
@@ -25,16 +25,24 @@ def run(owner, action, **kwargs):
         note += '\n如果这是导入的整合包，请三思：版本、加载器、脚本和 Mod 往往是配套的，改动后可能无法启动。'
         if imported(owner.inst_dir):
             note += '\n已检测到整合包来源标记，建议先导出备份。'
-    if action_question(owner, t('确认实例维护'), t('实例：{v0}\n').format(v0=(instance))+note,
-                            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                            QMessageBox.StandardButton.Yes) != QMessageBox.StandardButton.Yes:
-        return
+    if not confirmed:
+        title = t('确认实例维护')
+        message = t('实例：{v0}\n').format(v0=(instance)) + note
+        ask_inline = getattr(owner, '_show_maintenance_confirm', None)
+        if callable(ask_inline) and ask_inline(
+                f"{title}\n\n{message}",
+                lambda: run(owner, action, _confirmed=True, **kwargs)):
+            return
+        if action_question(owner, title, message,
+                           StandardButton.Yes | StandardButton.No,
+                           StandardButton.Yes) != StandardButton.Yes:
+            return
     task = BackgroundTask(lambda current: perform(root, instance, action, status=current.report_status, **kwargs), owner)
     owner._maintenance_task = task
     task.status.connect(lambda text: owner.status_msg(text))
     def complete(result):
         inline_notice(owner, t('实例维护完成'), str(result))
-        if owner.inst_id == instance:
+        if owner.inst_id == instance and owner.game_dir == root:
             from launcher_app.instances.instances import scan_instances
             info = next((item for item in scan_instances(root) if item['id'] == instance), None)
             if info:
@@ -47,43 +55,35 @@ def run(owner, action, **kwargs):
     task.start()
 
 
-def overview_controls(owner):
-    widget = QWidget()
-    layout = QVBoxLayout(widget)
-    layout.addWidget(QLabel(t('维护与修复')))
-    row = QHBoxLayout()
-    for title, action in (('修补核心', 'repair_core'), ('补全文件', 'complete_files'), ('重置', 'reset')):
-        button = QPushButton(t(title))
-        button.setToolTip(t(DESCRIPTIONS[action]))
-        button.clicked.connect(lambda checked=False, a=action: run(owner, a))
-        row.addWidget(button)
-    layout.addLayout(row)
-    return widget
+def overview_actions():
+    return [{"key": key, "label": t(label), "description": t(DESCRIPTIONS[key])}
+            for key, label in (("repair_core", "修补核心"), ("complete_files", "补全文件"), ("reset", "重置"))]
+
+
+def modify_properties(owner) -> dict:
+    """Initial properties for InstanceModify.qml (shared scene and modify_page)."""
+    loaders = [{"key": key, "label": t(label)} for key, label in
+               (("", "原版"), ("forge", "Forge"), ("fabric", "Fabric"), ("neoforge", "NeoForge"))]
+    current = owner._inst_loader or ""
+    return {
+        "version": owner._inst_base, "loader": current if current in {row["key"] for row in loaders} else "",
+        "loaders": loaders, "labels": {
+            "info": t("更改游戏版本或加载器\n建议先在“备份·存档”备份。导入整合包请三思：Mod、配置和脚本可能不兼容新版本。"),
+            "version": t("Minecraft 版本"), "loader": t("加载器"),
+            "build": t("加载器版本，留空由安装器选择"), "install": t("安装并修改此实例"),
+        },
+    }
+
+
+def connect_modify(owner, root):
+    """Bind an existing InstanceModify.qml root to the shared maintenance flow."""
+    root.install.connect(lambda version, loader, build: run(
+        owner, "modify", version=version, loader=loader, loader_version=build))
+    return root
 
 
 def modify_page(owner):
-    widget = QWidget()
-    layout = QVBoxLayout(widget)
-    info = QLabel(t('更改游戏版本或加载器\n建议先在“备份·存档”备份。导入整合包请三思：Mod、配置和脚本可能不兼容新版本。'))
-    info.setWordWrap(True)
-    layout.addWidget(info)
-    layout.addWidget(QLabel(t('Minecraft 版本')))
-    version = QLineEdit(owner._inst_base)
-    layout.addWidget(version)
-    layout.addWidget(QLabel(t('加载器')))
-    loader = QComboBox()
-    for label, key in [('原版', ''), ('Forge', 'forge'), ('Fabric', 'fabric'), ('NeoForge', 'neoforge')]:
-        loader.addItem(t(label), key)
-    loader.setCurrentIndex(max(0, loader.findData(owner._inst_loader or '')))
-    layout.addWidget(loader)
-    number = QLineEdit()
-    number.setPlaceholderText(t('加载器版本，留空由安装器选择'))
-    number.setEnabled(bool(loader.currentData()))
-    loader.currentIndexChanged.connect(lambda: number.setEnabled(bool(loader.currentData())))
-    layout.addWidget(number)
-    button = QPushButton(t('安装并修改此实例'))
-    button.clicked.connect(lambda: run(owner, 'modify', version=version.text().strip(),
-                                       loader=loader.currentData(), loader_version=number.text().strip() if loader.currentData() else ''))
-    layout.addWidget(button)
-    layout.addStretch()
-    return widget
+    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    page = QuickSurface("InstanceModify.qml", modify_properties(owner))
+    connect_modify(owner, page.rootObject())
+    return page

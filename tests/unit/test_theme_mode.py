@@ -38,10 +38,10 @@ class ThemeModeTests(unittest.TestCase):
         title = FramelessTitleBar(parent, 'AMCL')
         set_theme_mode('light')
         title.refresh_theme()
-        self.assertIn('#1f2430', title.title_label.styleSheet())
+        light = title.rootObject().property('color').lightness()
         set_theme_mode('dark')
         title.refresh_theme()
-        self.assertIn('#e7ecf5', title.title_label.styleSheet())
+        self.assertLess(title.rootObject().property('color').lightness(), light)
         title.close()
         parent.close()
 

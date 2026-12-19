@@ -24,7 +24,7 @@ class PluginUITests(unittest.TestCase):
 
     def test_failed_plugin_leaves_no_center_page(self):
         def register(api):
-            api.register_center_page('online', 'x', '坏插件', lambda: None)
+            api.register_center_page('online', 'x', '坏插件', api.qml_page('import QtQuick; Item {}'))
             raise RuntimeError('fail')
         mod = Mock(PLUGIN_API_VERSION=1, register=register)
         with patch.object(pm, 'CENTER_PAGES', {}), patch.object(pm, '_load_plugin_module', return_value=mod):

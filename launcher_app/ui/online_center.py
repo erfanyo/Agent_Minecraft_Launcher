@@ -12,38 +12,25 @@
 import random
 import string
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QObject, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (
-    QDialog,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QMessageBox,
-    QPushButton,
-    QScrollArea,
-    QSizePolicy,
-    QStackedWidget,
-    QTabWidget,
-    QVBoxLayout,
-    QWidget,
-)
 
 from launcher_app.core.i18n import t
-from launcher_app.ui.ui_style import card_btn_style, launch_btn_style, muted_color, panel_style, set_style, danger_color
+from launcher_app.ui.quick_center import PageHandle, QuickCenterShell, ScenePage
+from launcher_app.ui.workspace.quick_theme import QML_DIR, theme
 
 
 def _open_url(url: str):
     QDesktopServices.openUrl(QUrl(url))
 
 
-def _open_lan_bridge_settings(owner: QWidget):
+def _open_lan_bridge_settings(owner):
     """Open the built-in online pages or their normal settings entry."""
-    root = owner.window()
+    root = owner.window() if hasattr(owner, "window") else owner
     if not hasattr(root, "online_center"):
         root = root.parentWidget() or root
     online = getattr(root, "online_center", None)
-    if online is not None and online.shell.switch_by_label("陶瓦联机"):
+    if online is not None and online.shell.switch_by_label("EasyTier 设置"):
         root.open_online_center()
         return
     settings_center = getattr(root, "settings_center", None)
@@ -53,10 +40,9 @@ def _open_lan_bridge_settings(owner: QWidget):
         root.open_settings()
         return
     root.open_settings()
-    QMessageBox.information(
-        root, t('联机'),
-        t('联机功能尚未正确加载，请重启启动器后重试。'),
-    )
+    from launcher_app.ui.ui_notifications import inline_warning
+    inline_warning(root, t('联机'), t('联机功能尚未正确加载，请重启启动器后重试。'))
+
 
 # --------------------------------------------------------------------------
 # 现有方案卡片(按场景 tab)
@@ -182,7 +168,7 @@ def recommend(q1: bool, q2: bool, q3: bool, q4: bool) -> str:
 # --------------------------------------------------------------------------
 TUTORIALS = [
     {
-        "name": "EasyTier", "cat": "虚拟局域网 · 推荐主路径",
+        "name": "EasyTier", "scheme": "EasyTier", "cat": "虚拟局域网 · 推荐主路径",
         "text": "开源免费(LGPL-3.0)、去中心化,免账号、免中心服,跨平台(Win/macOS/Linux/手机/OpenWrt)。\n"
                 "安装:Windows 可用 `winget install EasyTier.EasyTier`,或直接下载官方 Release 二进制(解压即用,跨平台);\n"
                 "后端也可自动下载/安装。\n"
@@ -193,21 +179,21 @@ TUTORIALS = [
         "url": "https://easytier.cn/",
     },
     {
-        "name": "Essential(联机 Mod)", "cat": "联机 Mod · ⚠️需正版",
+        "name": "Essential(联机 Mod)", "scheme": "Essential", "cat": "联机 Mod · ⚠️需正版",
         "text": "免费的联机 Mod,内置好友系统。\n"
                 "⚠️ 必须使用购买了 Minecraft 的微软(正版)账号登录;盗版/离线账号不能用。\n"
                 "方法:把 jar 放进 mods(配合 Fabric/Forge),用正版账号登录,在游戏内邀请好友进世界——无需端口映射。",
         "url": "https://essential.gg/wiki/account-manager",
     },
     {
-        "name": "Minecraft 官方(LAN / Realms)", "cat": "官方方案 · ⚠️需正版",
+        "name": "Minecraft 官方(LAN / Realms)", "scheme": "Mojang Realms", "cat": "官方方案 · ⚠️需正版",
         "text": "标准多人:进世界 → 「对局域网开放(Open to LAN)」 → 得到 IP:端口;朋友用「加入服务器」填「主机IP:端口」。\n"
                 "注意:若想让不在同一网络的朋友连入,host 需把该端口映射到公网(UPnP / 路由器端口映射 / Natter / frp / playit)。\n"
                 "Realms:Mojang 官方托管服(订阅),不需要自设端口、无端口映射,但同样需正版账号。",
         "url": "https://www.minecraft.net/realms",
     },
     {
-        "name": "ZeroTier", "cat": "虚拟局域网(需账号)",
+        "name": "ZeroTier", "scheme": "ZeroTier", "cat": "虚拟局域网(需账号)",
         "text": "跨平台虚拟局域网;网络所有者注册账号建网络,拿 16 位网络 ID。\n"
                 "好友装客户端后 join 同一网络 ID 即入网(好友无需账号);虚拟 IP 由控制器分配。需管理员装服务/虚拟网卡。\n"
                 "MC 里让好友「直接连接」到 host 的虚拟 IP。",
@@ -221,7 +207,7 @@ TUTORIALS = [
         "url": "https://tailscale.com",
     },
     {
-        "name": "frp", "cat": "内网穿透(需公网服务器)",
+        "name": "frp", "scheme": "frp", "cat": "内网穿透(需公网服务器)",
         "text": "开源端口映射(Apache-2.0);需一台有公网 IP 的服务器(如 VPS)跑服务端 frps。\n"
                 "客户端 frpc 用配置文件(frpc.toml)定义 type=tcp 的转发(localPort=MC端口, remotePort=公网端口)。\n"
                 "把「VPS公网IP:remotePort」发给朋友;安全建议:只开 MC 游戏端口、设 token。",
@@ -234,14 +220,14 @@ TUTORIALS = [
         "url": "https://github.com/MikeWang000000/Natter",
     },
     {
-        "name": "playit.gg / SakuraFrp", "cat": "托管内网穿透(免公网IP)",
+        "name": "playit.gg / SakuraFrp", "scheme": "playit.gg", "cat": "托管内网穿透(免公网IP)",
         "text": "playit.gg:托管中继,免公网 IP,Agent CLI + secret;免费额度,闭源。\n"
                 "SakuraFrp(樱花):国内友好,launcher/frpc + 账号 token;免费额度,闭源。\n"
                 "两者都把公网域名/IP:端口发给朋友即可。",
         "url": "https://playit.gg",
     },
     {
-        "name": "Radmin VPN", "cat": "虚拟局域网(仅 Windows)",
+        "name": "Radmin VPN", "scheme": "Radmin VPN", "cat": "虚拟局域网(仅 Windows)",
         "text": "Windows 专用;安装即用,创建一个网络后朋友加入即可像局域网一样联机,延迟低。\n"
                 "⚠️ 纯 GUI、无真正 CLI,故**没有「自动安装/配置」按钮**,请按官网/教程手动安装。\n"
                 "需账号;不开源。",
@@ -308,8 +294,17 @@ def _random_secret() -> str:
 # --------------------------------------------------------------------------
 # A) 「帮我推荐」向导
 # --------------------------------------------------------------------------
-class RecommendWizard(QWidget):
-    """一次只问一题(是/否)的推荐向导,给出推荐方案 + 官网/教程/EasyTier 接入口。"""
+def recommendation_labels():
+    return {key: t(message) for key, message in {
+        "yes": "YES", "no": "NO", "back": "BACK", "restart": "RESTART",
+        "website": "OPEN_WEBSITE", "tutorial": "VIEW_TUTORIAL",
+        "genuine": "NEEDS_GENUINE_MS_ACCOUNT", "configure": "配置联机",
+        "key": "ROOM_KEY_NAME_SECRET", "ip": "VIRTUAL_IP",
+    }.items()}
+
+
+class RecommendController(QObject):
+    """一次只问一题(是/否)的推荐向导控制器,可绑定共享场景根对象。"""
 
     QUESTIONS = [
         ("① 需要跨平台吗?",
@@ -326,186 +321,83 @@ class RecommendWizard(QWidget):
          t("YES"), t("NO")),
     ]
 
-    def __init__(self, on_view_tutorial, parent=None):
-        super().__init__(parent)
-        self.on_view_tutorial = on_view_tutorial   # 回调(scheme_name) → 切换到「教程与资料」tab
+    def __init__(self, on_view_tutorial, scene, configure_callback=None, parent=None):
+        super().__init__(parent if parent is not None else scene)
+        self.on_view_tutorial = on_view_tutorial
+        self._page = scene
         self._answers = []
-        self._q_index = 0
+        self._scheme = ""
+        self._page.answerRequested.connect(self._answer)
+        self._page.backRequested.connect(self._back_question)
+        self._page.restartRequested.connect(self._restart)
+        self._page.websiteRequested.connect(self._open_recommended_site)
+        self._page.tutorialRequested.connect(self._view_tutorial)
+        self._page.generateRequested.connect(self._easytier_gen)
+        if configure_callback is not None:
+            self._page.configureRequested.connect(configure_callback)
+        self._show_question()
 
-        self._stack = QStackedWidget()
-        self._stack.addWidget(self._build_question_page())   # index 0
-        self._stack.addWidget(self._build_result_page())      # index 1
+    def rootObject(self):
+        return self._page
 
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(8, 8, 8, 8)
-        lay.addWidget(self._stack)
-        self._show_question(0)
+    def _show_question(self):
+        title, hint, *_ = self.QUESTIONS[len(self._answers)]
+        self._page.setProperty("heading", title)
+        self._page.setProperty("hint", hint)
+        self._page.setProperty("canGoBack", bool(self._answers))
+        self._page.setProperty("resultMode", False)
 
-    # ---- 问题页 ----
-    def _build_question_page(self) -> QWidget:
-        w = QWidget()
-        lay = QVBoxLayout(w)
-        lay.setContentsMargins(4, 4, 4, 4)
-        self.q_prompt = QLabel()
-        self.q_prompt.setWordWrap(True)
-        self.q_prompt.setStyleSheet("font-weight: bold; font-size: 15px;")
-        self.q_hint = QLabel()
-        self.q_hint.setWordWrap(True)
-        self.q_hint.setStyleSheet(f"color: {muted_color()};")
-        lay.addWidget(self.q_prompt)
-        lay.addWidget(self.q_hint)
-        lay.addSpacing(8)
-        yes = QPushButton(t("YES"))
-        no = QPushButton(t("NO"))
-        yes.setMinimumHeight(36)
-        no.setMinimumHeight(36)
-        yes.clicked.connect(lambda: self._answer(True))
-        no.clicked.connect(lambda: self._answer(False))
-        row = QHBoxLayout()
-        row.addWidget(yes)
-        row.addWidget(no)
-        row.addStretch()
-        lay.addLayout(row)
-        lay.addSpacing(8)
-        back = QPushButton(t("BACK"))
-        back.clicked.connect(self._back_question)
-        lay.addWidget(back)
-        lay.addStretch()
-        self.q_prompt.setStyleSheet("font-weight: bold; font-size: 15px;")
-        return w
-
-    # ---- 结果页 ----
-    def _build_result_page(self) -> QWidget:
-        w = QWidget()
-        lay = QVBoxLayout(w)
-        lay.setContentsMargins(4, 4, 4, 4)
-        self.res_title = QLabel()
-        self.res_title.setWordWrap(True)
-        self.res_title.setStyleSheet("font-weight: bold; font-size: 17px;")
-        self.res_desc = QLabel()
-        self.res_desc.setWordWrap(True)
-        self.res_desc.setStyleSheet(f"color: {muted_color()};")
-        self.res_genuine = QLabel()
-        self.res_genuine.setWordWrap(True)
-        self.res_genuine.setStyleSheet(f"color: {danger_color()}; font-weight: bold;")
-        self.res_genuine.setVisible(False)
-        lay.addWidget(self.res_title)
-        lay.addWidget(self.res_desc)
-        lay.addWidget(self.res_genuine)
-        lay.addSpacing(10)
-
-        self.res_open = QPushButton(t("OPEN_WEBSITE"))
-        self.res_tut = QPushButton(t("VIEW_TUTORIAL"))
-        self.res_open.clicked.connect(self._open_recommended_site)
-        self.res_tut.clicked.connect(self._view_tutorial)
-        row = QHBoxLayout()
-        row.addWidget(self.res_open)
-        row.addWidget(self.res_tut)
-        row.addStretch()
-        lay.addLayout(row)
-        lay.addSpacing(8)
-
-        # EasyTier 区块
-        self.easytier_widget = QWidget()
-        et = QVBoxLayout(self.easytier_widget)
-        et.setContentsMargins(0, 8, 0, 8)
-        self.et_status = QLabel()
-        self.et_status.setWordWrap(True)
-        self.et_status.setStyleSheet(f"color: {muted_color()};")
-        self.et_gen = QPushButton(t("GENERATE_ROOM_SHARE"))
-        self.et_gen.clicked.connect(self._easytier_gen)
-        self.et_config = QPushButton(t('配置联机'))
-        self.et_config.clicked.connect(lambda: _open_lan_bridge_settings(self))
-        et.addWidget(self.et_status)
-        et.addWidget(self.et_gen)
-        et.addWidget(self.et_config)
-        self.et_key = QLineEdit()
-        self.et_key.setReadOnly(True)
-        self.et_key.setPlaceholderText(t("ROOM_KEY_NAME_SECRET"))
-        self.et_vip = QLineEdit()
-        self.et_vip.setReadOnly(True)
-        self.et_vip.setPlaceholderText(t("VIRTUAL_IP"))
-        et.addWidget(self.et_key)
-        et.addWidget(self.et_vip)
-        self.easytier_widget.setVisible(False)
-        lay.addWidget(self.easytier_widget)
-        lay.addStretch()
-
-        restart = QPushButton(t("RESTART"))
-        restart.clicked.connect(self._restart)
-        lay.addWidget(restart)
-        return w
-
-    # ---- 状态机 ----
-    def _show_question(self, idx: int):
-        self._q_index = idx
-        self._stack.setCurrentIndex(0)
-        title, hint, _y, _n = self.QUESTIONS[idx]
-        self.q_prompt.setText(title)
-        self.q_hint.setText(hint)
-
-    def _answer(self, value: bool):
+    def _answer(self, value):
+        if self._scheme:
+            return
         self._answers.append(value)
-        nxt = self._q_index + 1
-        if nxt < len(self.QUESTIONS):
-            self._show_question(nxt)
-        else:
-            self._show_result()
+        if len(self._answers) < len(self.QUESTIONS):
+            self._show_question()
+            return
+        self._scheme = recommend(*self._answers)
+        meta = SCHEME_META[self._scheme]
+        self._page.setProperty("heading", t("RECOMMENDED") + " " + meta["name"])
+        self._page.setProperty("hint", meta["desc"])
+        self._page.setProperty("genuine", bool(meta.get("needs_genuine")))
+        self._page.setProperty("easyTier", bool(meta.get("easytier")))
+        if meta.get("easytier"):
+            self._refresh_easytier()
+        self._page.setProperty("resultMode", True)
 
     def _back_question(self):
-        if self._q_index == 0:
-            return
-        self._answers.pop()
-        self._show_question(self._q_index - 1)
+        if self._answers and not self._scheme:
+            self._answers.pop()
+            self._show_question()
 
     def _restart(self):
-        self._answers = []
-        self._show_question(0)
-
-    def _show_result(self):
-        q = self._answers
-        scheme = recommend(*(q + [False] * (4 - len(q)))) if q else "EasyTier"
-        meta = SCHEME_META[scheme]
-        self.res_title.setText(t("RECOMMENDED") + " " + meta["name"])
-        self.res_desc.setText(meta["desc"])
-        # 需正版提示
-        if meta.get("needs_genuine"):
-            self.res_genuine.setText(t("NEEDS_GENUINE_MS_ACCOUNT"))
-            self.res_genuine.setVisible(True)
-        else:
-            self.res_genuine.setVisible(False)
-        # EasyTier 区块
-        if meta.get("easytier"):
-            self.easytier_widget.setVisible(True)
-            self._refresh_easytier()
-        else:
-            self.easytier_widget.setVisible(False)
-        self._scheme = scheme
-        self._stack.setCurrentIndex(1)
+        self._answers.clear()
+        self._scheme = ""
+        self._page.setProperty("roomKey", "")
+        self._page.setProperty("virtualIp", "")
+        self._show_question()
 
     # ---- EasyTier 后端交互 ----
     def _refresh_easytier(self):
         lt = _lan_tools()
         if lt is None:
-            self.et_status.setText(t("AUTO_SETUP_NOT_READY_BACKEND_UNAVAILABLE_OPEN_THE_WEBSITE_TO_DOWNLOAD_OR_FOLLOW_THE_TUTORIAL"))
-            self.et_gen.setVisible(False)
+            self._page.setProperty("setupStatus", t("AUTO_SETUP_NOT_READY_BACKEND_UNAVAILABLE_OPEN_THE_WEBSITE_TO_DOWNLOAD_OR_FOLLOW_THE_TUTORIAL"))
+            self._page.setProperty("generateLabel", "")
             return
-        self.et_gen.setVisible(True)
         try:
             st = lt.easytier_status()
         except Exception:
             st = {}
         if st.get("installed"):
-            self.et_status.setText(t("EASYTIER_READY_GENERATE_A_ROOM"))
-            self.et_gen.setText(t("GENERATE_ROOM_SHARE"))
+            self._page.setProperty("setupStatus", t("EASYTIER_READY_GENERATE_A_ROOM"))
+            self._page.setProperty("generateLabel", t("GENERATE_ROOM_SHARE"))
         else:
-            self.et_status.setText(t("AUTO_SETUP_NEEDS_INTERNET_CLICK_TO_DOWNLOAD_INSTALL_FIRST_OR_INSTALL_MANUALLY"))
-            self.et_gen.setText(t("DOWNLOAD_INSTALL_GENERATE_ROOM"))
+            self._page.setProperty("setupStatus", t("AUTO_SETUP_NEEDS_INTERNET_CLICK_TO_DOWNLOAD_INSTALL_FIRST_OR_INSTALL_MANUALLY"))
+            self._page.setProperty("generateLabel", t("DOWNLOAD_INSTALL_GENERATE_ROOM"))
 
     def _easytier_gen(self):
         lt = _lan_tools()
         if lt is None:
-            self.et_status.setText(t("BACKEND_NOT_READY_OPEN_THE_WEBSITE_OR_INSTALL_MANUALLY"))
+            self._page.setProperty("setupStatus", t("BACKEND_NOT_READY_OPEN_THE_WEBSITE_OR_INSTALL_MANUALLY"))
             return
         name = _random_room_name()
         secret = _random_secret()
@@ -516,16 +408,16 @@ class RecommendWizard(QWidget):
         if res and res.get("ok"):
             key = res.get("room_key") or f"{name} / {secret}"
             vip = res.get("virtual_ip") or ""
-            self.et_key.setText(key)
-            self.et_vip.setText(vip)
-            self.et_status.setText(t("ROOM_CREATED_SEND_THE_ROOM_KEY_VIRTUAL_IP_TO_YOUR_FRIENDS"))
+            self._page.setProperty("roomKey", key)
+            self._page.setProperty("virtualIp", vip)
+            self._page.setProperty("setupStatus", t("ROOM_CREATED_SEND_THE_ROOM_KEY_VIRTUAL_IP_TO_YOUR_FRIENDS"))
         else:
             err = (res or {}).get("error") or ""
-            self.et_status.setText(t("自动配置失败:需联网,首次使用请点击下载;或手动按教程装。" if not err
+            self._page.setProperty("setupStatus", t("自动配置失败:需联网,首次使用请点击下载;或手动按教程装。" if not err
                                      else f"自动配置失败:{err}",
                                      "Auto-setup failed: needs internet / manual install."))
-            self.et_key.setText("")
-            self.et_vip.setText("")
+            self._page.setProperty("roomKey", "")
+            self._page.setProperty("virtualIp", "")
 
     # ---- 结果页按钮 ----
     def _open_recommended_site(self):
@@ -539,178 +431,274 @@ class RecommendWizard(QWidget):
             self.on_view_tutorial(name)
 
 
-# --------------------------------------------------------------------------
-# B) 「教程与资料」tab
-# --------------------------------------------------------------------------
-def build_tutorials_tab() -> QWidget:
-    scroll = QScrollArea()
-    scroll.setWidgetResizable(True)
-    scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }"
-                         "QScrollArea > QWidget > QWidget { background: transparent; }")
-    box = QWidget()
-    lay = QVBoxLayout(box)
-    head = QLabel(t('—— 教程与资料 ——\n非 CLI 方案(需正版 / 官方)为重点;各方案要点见下。'))
-    head.setStyleSheet(f"font-weight: bold; color: {muted_color()};")
-    head.setWordWrap(True)
-    lay.addWidget(head)
-    for tut in TUTORIALS:
-        name = QLabel(f"🔹 {tut['name']}  ({tut['cat']})")
-        name.setStyleSheet("font-weight: bold; font-size: 14px;")
-        name.setWordWrap(True)
-        lay.addWidget(name)
-        body = QLabel(tut["text"])
-        body.setWordWrap(True)
-        body.setStyleSheet(f"color: {muted_color()};")
-        lay.addWidget(body)
-        open_btn = QPushButton(t("OPEN_OFFICIAL_TUTORIAL"))
-        open_btn.setFixedWidth(140)
-        open_btn.clicked.connect(lambda _c, u=tut["url"]: QDesktopServices.openUrl(QUrl(u)))
-        row = QHBoxLayout()
-        row.addWidget(open_btn)
-        row.addStretch()
-        lay.addLayout(row)
-        lay.addSpacing(10)
-    note = QLabel(_TUTORIAL_NOTE)
-    note.setWordWrap(True)
-    note.setStyleSheet(f"color: {muted_color()};")
-    lay.addWidget(note)
-    lay.addStretch()
-    scroll.setWidget(box)
-    return scroll
+def _bind_catalogue(page, entries, configure_callback):
+    root = page.rootObject()
+    root.openRequested.connect(lambda index: _open_url(entries[index]["url"]))
+    if configure_callback is not None:
+        root.configureRequested.connect(configure_callback)
+    return page
+
+
+def build_tutorials_tab(create_page=None, configure_callback=None):
+    entries = [dict(item, name=f"{item['name']}  ({item['cat']})",
+                    text=item["text"].replace("**", "").replace("`", "")) for item in TUTORIALS]
+    properties = dict(tutorials=True, linkLabel=t("OPEN_OFFICIAL_TUTORIAL"),
+                      footer=_TUTORIAL_NOTE.strip(),
+                      heading=t('—— 教程与资料 ——\n非 CLI 方案(需正版 / 官方)为重点;各方案要点见下。'))
+    if create_page is None:
+        from launcher_app.ui.workspace.quick_surface import QuickSurface
+        page = QuickSurface("OnlineCatalogue.qml", {"entries": entries, **properties})
+        return _bind_catalogue(page, entries, configure_callback)
+    return _bind_catalogue(create_page("OnlineCatalogue.qml", {"entries": entries, **properties}),
+                           entries, configure_callback)
 
 
 # --------------------------------------------------------------------------
 # 联机方案中心对话框
 # --------------------------------------------------------------------------
-class OnlineCenter(QWidget):
-    """联机方案中心(标签页版):参考「下载新资源」——不同方案分类按左侧菜单排成一列。"""
+class OnlineCenterController:
+    """Shared OnlineCenter behavior bound to an existing OnlineCenter.qml root."""
 
-    def __init__(self, parent=None):
-        super().__init__(parent)
+    @property
+    def connected(self):
+        return bool(self._connected_pages)
 
-        from launcher_app.ui.center_shell import CenterShell
-        self.shell = CenterShell(self, menu_width=138)
-        self.shell.setMinimumWidth(0)
-        self.shell.stack.setMinimumWidth(0)
-        self.shell.stack.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
-        from launcher_app.extensions.plugin_manager import CENTER_PAGES
-        pages = list(CENTER_PAGES.get('online', []))
-        easytier_pages = [page for page in pages if page[0] == 'lan_bridge' or 'easytier' in page[2].lower()]
-        for plugin_id, page_id, label, builder in easytier_pages:
-            self.shell.add_section(label, lambda b=builder: self._build_plugin_page(b), lazy=True)
-        # 首页:总览描述 + 「开始推荐」(T/F 选择入口)
-        self.shell.add_section(t("HOME"), self._build_home)
-        # 帮我推荐(第二步最常用,方便拿不准的玩家)
-        self.shell.add_section(t("RECOMMEND"),
-                               lambda: RecommendWizard(self._view_tutorial), lazy=True)
-        # Only expose settings registered by a loaded plugin; do not import or
-        # enable a disabled plugin merely by opening the online center.
-        # 各方案分类(左菜单一列)
-        for title, items in SCHEMES:
-            self.shell.add_section(title.split("(")[0].strip(),
-                                   lambda ti=title, ii=items: self._build_tab(ti, ii),
-                                   lazy=True)
-        # 教程与资料
-        self.shell.add_section(t("TUTORIALS"), build_tutorials_tab, lazy=True)
-        for plugin_id, page_id, label, builder in pages:
-            if (plugin_id, page_id, label, builder) in easytier_pages:
-                continue
-            # Avoid shadowing built-in navigation labels.
-            title = label if label not in self.shell.menu.items() else f'{label} ({plugin_id})'
-            self.shell.add_section(title, lambda b=builder: self._build_plugin_page(b), lazy=True)
-        self.shell.switch_to(0)
+    def _dialog_parent(self):
+        return getattr(self, "host", self)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.shell, 1)
+    def window(self):
+        host = getattr(self, "host", None)
+        if host is not None and hasattr(host, "window"):
+            return host.window()
+        return self._root.window()
 
-    def _build_plugin_page(self, builder) -> QWidget:
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setMinimumWidth(0)
-        scroll.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
-        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }"
-                            "QScrollArea > QWidget > QWidget { background: transparent; }")
-        scroll.viewport().setAutoFillBackground(False)
-        scroll.setWidget(builder())
-        return scroll
+    def isVisible(self):
+        return bool(self._root.property("visible"))
 
-    def _build_home(self) -> QWidget:
-        """联机首页:场景总览(纠正"虚拟局域网 ≠ 同一 WiFi"的说法)+ 开始推荐入口。"""
-        w = QWidget()
-        v = QVBoxLayout(w)
-        v.setContentsMargins(16, 14, 16, 14)
-        v.setSpacing(10)
-        title = QLabel(t('联机方案中心'))
-        title.setStyleSheet("font-weight: bold; font-size: 17px;")
-        desc = QLabel(
-            t('怎么选:\n· 和朋友联机,但大家**不在同一个 WiFi**(分布全国)→ «虚拟局域网»(EasyTier 等),**不用在同一个物理 WiFi/路由器下**;\n· 大家**在同一个 WiFi/路由器下**(比如同屋、同寝室)→ «传统局域网» 直连即可,**不用虚拟组网**;\n· 想开服给全网朋友 → «内网穿透» 把服务器穿到公网;\n· 不想折腾网络 → «联机 Mod» 或 «官方方案»;\n· 拿不准?点下面「开始推荐」,答是/否一步步选。'))
-        desc.setWordWrap(True)
-        v.addWidget(title)
-        v.addWidget(desc)
-        start_btn = QPushButton(t("START_RECOMMEND_YES_NO"))
-        start_btn.setMinimumHeight(40)
-        set_style(start_btn, launch_btn_style)
-        start_btn.clicked.connect(
-            lambda: self.shell.switch_by_label(t("RECOMMEND")))
-        v.addWidget(start_btn)
-        v.addStretch()
-        return w
+    # ---------- 共享场景页面 ----------
+    def reveal(self):
+        """Reveal the current online page without rebuilding the shared Quick scene."""
+        self._root.reveal()
+
+    def _create_page(self, component: str, properties: dict):
+        from PySide6.QtCore import QUrl
+        url = QUrl.fromLocalFile(str(QML_DIR / component)).toString()
+        item = self._root.createPage(url, {"colors": theme(), **properties})
+        if item is None:
+            raise RuntimeError(f"联机页加载失败: {component}")
+        return PageHandle(item)
+
+    def _attach_room_status(self, page, owner):
+        if owner is None or not hasattr(owner, "roomStatus"):
+            return
+        try:
+            owner.monitor_background = True
+        except Exception:
+            pass
+        owner.roomStatus.connect(lambda active, problem, p=page: self._room_status(p, active, problem))
+
+    def _build_home(self):
+        card = self._create_page("Overview.qml", {
+            "heading": t("联机方案中心"),
+            "body": t('怎么选:\n· 和朋友联机,但大家**不在同一个 WiFi**(分布全国)→ «虚拟局域网»(EasyTier 等),**不用在同一个物理 WiFi/路由器下**;\n· 大家**在同一个 WiFi/路由器下**(比如同屋、同寝室)→ «传统局域网» 直连即可,**不用虚拟组网**;\n· 想开服给全网朋友 → «内网穿透» 把服务器穿到公网;\n· 不想折腾网络 → «联机 Mod» 或 «官方方案»;\n· 拿不准?点下面「开始推荐」,答是/否一步步选。').replace("**", ""),
+            "actions": [t("START_RECOMMEND_YES_NO")],
+        })
+        card.rootObject().chosen.connect(lambda _: self.shell.switch_by_label(t("RECOMMEND")))
+        return card
+
+    def _build_recommend(self):
+        page = self._create_page("OnlineRecommendation.qml", {"labels": recommendation_labels()})
+        controller = RecommendController(
+            self._view_tutorial, page.rootObject(),
+            configure_callback=lambda: _open_lan_bridge_settings(self._dialog_parent()),
+            parent=self._dialog_parent())
+        page._controller = controller
+        self.recommend_wizard = controller
+        return controller
+
+    def _build_tab(self, title: str, items: list):
+        entries = [dict(name=name, text=desc, url=url) for name, desc, url in items]
+        page = self._create_page("OnlineCatalogue.qml", {
+            "entries": entries, "heading": title, "linkLabel": t("OPEN_WEBSITE"),
+            "configureLabel": t('配置 CLI 桥接'),
+        })
+        return _bind_catalogue(
+            page, entries, lambda: _open_lan_bridge_settings(self._dialog_parent()))
+
+    def _build_tutorials(self):
+        return build_tutorials_tab(
+            self._create_page, lambda: _open_lan_bridge_settings(self._dialog_parent()))
+
+    def _build_plugin_page(self, builder):
+        from launcher_app.extensions.qml_page import QmlPage
+        descriptor = getattr(builder, "__self__", None)
+        if isinstance(descriptor, QmlPage):
+            item = self._root.createInlinePage(descriptor.source)
+            if item is None:
+                raise RuntimeError("联机插件页加载失败")
+            if descriptor.setup:
+                descriptor.setup(item)
+            page = PageHandle(item)
+            self._attach_room_status(page, item)
+            return page
+        built = builder()
+        if isinstance(built, ScenePage):
+            page, controller = built.create(self._create_page, self)
+            if controller is not None:
+                page._controller = controller
+                self._attach_room_status(page, controller)
+            return page
+        raise TypeError("2.0 联机插件页必须是 QmlPage 或 ScenePage，不再支持 QWidget 页面")
+
+    # ---------- 原生 QWidget 覆盖层(旧插件页) ----------
+    def _position_legacy(self):
+        pass
+
+    def _show_legacy(self, handle):
+        pass
+
+    def _hide_legacy(self):
+        pass
+
+    def _on_page_shown(self, row, handle):
+        pass
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "_legacy_host"):
+            self._position_legacy()
+
+    def _room_status(self, page, active, problem):
+        previous = self.connected
+        was_active = page in self._connected_pages
+        if active:
+            self._connected_pages.add(page)
+        else:
+            self._connected_pages.discard(page)
+        if previous != self.connected:
+            self.connectionChanged.emit()
+        if was_active and problem:
+            self.disconnected.emit(problem)
 
     def _view_tutorial(self, scheme_name: str = ""):
-        """切到「教程与资料」(左菜单右侧面板)。"""
-        if hasattr(self, "shell"):
-            self.shell.switch_by_label(t("TUTORIALS"))
-
-    def _card(self, name: str, desc: str, url: str) -> QWidget:
-        """方案卡片:名称 + 描述 + 打开官网,点击卡片也可打开。"""
-        c = QWidget()
-        set_style(c, panel_style)
-        lay = QVBoxLayout(c)
-        lay.setContentsMargins(12, 10, 12, 10)
-        name_label = QLabel(name)
-        name_label.setStyleSheet("font-weight: bold; font-size: 14px;")
-        desc_label = QLabel(desc)
-        desc_label.setWordWrap(True)
-        desc_label.setStyleSheet(f"color: {muted_color()};")
-        open_btn = QPushButton(t("OPEN_WEBSITE"))
-        open_btn.setFixedWidth(90)
-        set_style(open_btn, card_btn_style)
-        open_btn.clicked.connect(lambda _c, u=url: _open_url(u))
-        c.mousePressEvent = lambda _e, u=url: _open_url(u)   # 点击卡片主题也可打开
-        r = QHBoxLayout()
-        r.addWidget(open_btn)
-        if name == "EasyTier":
-            bridge_btn = QPushButton(t('配置 CLI 桥接'))
-            bridge_btn.setFixedWidth(118)
-            set_style(bridge_btn, card_btn_style)
-            bridge_btn.clicked.connect(lambda _c=False: _open_lan_bridge_settings(self))
-            r.addWidget(bridge_btn)
-        r.addStretch()
-        lay.addWidget(name_label)
-        lay.addWidget(desc_label)
-        lay.addLayout(r)
-        return c
-
-    def _build_tab(self, title: str, items: list) -> QWidget:
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }"
-                             "QScrollArea > QWidget > QWidget { background: transparent; }")
-        box = QWidget()
-        v = QVBoxLayout(box)
-        v.setContentsMargins(8, 8, 8, 8)
-        v.setSpacing(10)
-        head = QLabel(f"—— {title} ——")
-        head.setStyleSheet(f"font-weight: bold; color: {muted_color()};")
-        v.addWidget(head)
-        for name, desc, url in items:
-            v.addWidget(self._card(name, desc, url))
-        v.addStretch()
-        scroll.setWidget(box)
-        return scroll
+        if not self.shell.switch_by_label(t("TUTORIALS")):
+            return
+        for index, item in enumerate(TUTORIALS):
+            if item.get("scheme") == scheme_name and scheme_name:
+                page = self.shell.stack.currentWidget().rootObject()
+                if page is not None:
+                    page.setProperty("recommendedIndex", index)
+                    page.revealEntry(index)
+                break
 
 
-# 兼容旧引用(原为模态对话框)
-OnlineCenterDialog = OnlineCenter
+class _NoLegacyHost:
+    def isVisible(self):
+        return False
+
+    def hide(self):
+        pass
+
+    def show(self):
+        pass
+
+    def position(self, *args, **kwargs):
+        pass
+
+
+def _bind_online_center(controller, root, host, surface):
+    """Bind an online controller to an existing OnlineCenter.qml root."""
+    controller.host = host
+    controller._root = root
+    controller.surface = surface if surface is not None else host
+    controller._connected_pages = set()
+    controller._legacy_host = _NoLegacyHost()
+    controller.shell = QuickCenterShell(root, controller.surface, host=host)
+    controller.shell.on_show = controller._on_page_shown
+    controller.recommend_wizard = None
+
+    from launcher_app.extensions.plugin_manager import CENTER_PAGES
+    pages = list(CENTER_PAGES.get('online', []))
+    primary_pages = [page for page in pages if page[0] == 'lan_bridge' and
+                     (page[1] in ('terracotta', 'easytier') or
+                      (page[1] == 'settings' and 'easytier' in page[2].lower()))]
+    for plugin_id, page_id, label, builder in primary_pages:
+        controller.shell.add_section(
+            label, lambda b=builder: controller._build_plugin_page(b), lazy=True)
+    others = 'other_online'
+    idx = controller.shell.add_section_group(others, t('其他'))
+    controller.shell.menu.set_entry_hint(idx, t('这里还有能进一步优化联机性能的方案。'))
+
+    def add(label, builder):
+        return controller.shell.add_grouped_section(others, label, builder, lazy=True)
+
+    home = add(t("HOME"), controller._build_home)
+    add(t("RECOMMEND"), controller._build_recommend)
+    for title, items in SCHEMES:
+        add(title.split("(")[0].strip(),
+            lambda ti=title, ii=items: controller._build_tab(ti, ii))
+    add(t("TUTORIALS"), controller._build_tutorials)
+    for page in pages:
+        if page in primary_pages:
+            continue
+        plugin_id, page_id, label, builder = page
+        title = label if label not in controller.shell.menu.items() else f'{label} ({plugin_id})'
+        add(title, lambda b=builder: controller._build_plugin_page(b))
+    controller.shell.switch_to(0 if primary_pages else home)
+    controller._position_legacy()
+
+
+class OnlineCenterScene(OnlineCenterController, QObject):
+    connectionChanged = Signal()
+    disconnected = Signal(str)
+
+    def __init__(self, host, root, surface=None):
+        super().__init__(host)
+        _bind_online_center(self, root, host, surface)
+
+
+
+
+def __getattr__(name):
+    # Legacy QQuickWidget online wrappers; production uses OnlineCenterScene.
+    if name not in ("RecommendWizard", "OnlineCenter"):
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from launcher_app.ui.workspace.quick_surface import QuickSurface
+
+    class RecommendWizard(QuickSurface):
+        """独立包装;共享场景使用 RecommendController。"""
+
+        def __init__(self, on_view_tutorial, parent=None):
+            super().__init__("OnlineRecommendation.qml", {"labels": recommendation_labels()}, parent)
+            page = super().rootObject()
+            self._page = page
+            self.controller = RecommendController(
+                on_view_tutorial, page,
+                configure_callback=lambda: _open_lan_bridge_settings(self), parent=self)
+
+        def rootObject(self):
+            return self.controller.rootObject()
+
+        def __getattr__(self, name):
+            controller = self.__dict__.get("controller")
+            if controller is None:
+                raise AttributeError(name)
+            return getattr(controller, name)
+
+
+    # --------------------------------------------------------------------------
+    # B) 「教程与资料」tab
+    # --------------------------------------------------------------------------
+
+    class OnlineCenter(OnlineCenterController, QuickSurface):
+        """联机方案中心(左菜单 + 右侧方案页);页面共用单一 Quick 场景。"""
+
+        connectionChanged = Signal()
+        disconnected = Signal(str)
+
+        def __init__(self, parent=None):
+            super().__init__("OnlineCenter.qml", {"entries": [], "active": -1}, parent)
+            _bind_online_center(self, self.rootObject(), self, self)
+    globals()["RecommendWizard"] = RecommendWizard
+    globals()["OnlineCenter"] = OnlineCenter
+    return globals()[name]

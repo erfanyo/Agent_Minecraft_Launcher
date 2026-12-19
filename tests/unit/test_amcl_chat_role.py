@@ -1,21 +1,19 @@
 from types import SimpleNamespace
 import pytest
-from launcher_app.ai.chat_view import ChatEntry, render_entry
-from tests.unit.test_chat_view import TOKENS
+from launcher_app.ai.chat_view import ChatEntry, message_row
 
 
-def test_role_roundtrip_render_and_escaping():
+def test_role_roundtrip_render_and_plain_text():
     entry = ChatEntry(kind='amcl', text='<untrusted> task')
     restored = ChatEntry.from_any(entry.to_dict())
     assert restored.kind == 'amcl'
-    rendered = render_entry(restored, 0, TOKENS)
-    assert 'AMCL' in rendered
-    assert '&lt;untrusted&gt;' in rendered
-    assert '<untrusted>' not in rendered
+    rendered = message_row(restored, 0)
+    assert rendered['label'] == 'AMCL'
+    assert rendered['text'] == '<untrusted> task'
 
 
 def test_app_message_does_not_consume_draft_or_raise_priority():
-    from launcher_app.ai.assistant import AIChatDock
+    from tests.unit.legacy_ai_dock import AIChatDock
     class StopBeforeModel(Exception):
         pass
     def trim():
@@ -36,7 +34,7 @@ def test_app_message_does_not_consume_draft_or_raise_priority():
 
 
 def test_application_ask_dispatches_without_replacing_input():
-    from launcher_app.ai.assistant import AIChatDock
+    from tests.unit.legacy_ai_dock import AIChatDock
     calls = []
     dock = SimpleNamespace(send=lambda **kwargs: calls.append(kwargs))
     AIChatDock.ask(dock, 'application task')

@@ -1,38 +1,23 @@
 # -*- coding: utf-8 -*-
-"""对话流的「渲染层」:纯函数 + 一个只负责显示的 QTextBrowser 子类。
+"""对话流的数据模型与 Qt Quick 宿主。
 
-**为什么单独拆一层**:原先这段逻辑以 ``_render_all()`` 的形式内联在
-``assistant.py`` 的 ``AIChatDock`` 里——每次重绘都手拼 f-string HTML,样式与
-编排纠缠、无法单测、加一种新展示形式就得往那个 if 链里再塞一个分支。
+Python 只负责把归档/工具结果整理成结构化消息；正文由 ``AiChatHistory.qml``
+的原生 ``ListView`` 和 delegate 绘制，不再拼接或注入 HTML。
 
-拆开后:
-
-- ``ChatEntry``      一次展示的**数据**(替代裸元组 ``("tool", id, name, ...)``)
-- ``render_entry``   纯函数:entry + tokens + 展开状态 → HTML 片段(**不碰 Qt,可单测**)
-- ``render_table``   结构化表格 → HTML(``<table border cellpadding cellspacing>``,
-                     QTextBrowser 只认这套富文本子集,不认 CSS 边框)
-- ``table_to_text``  同一份表格数据 → 纯文本(给 AI/日志用,复用同一来源不重复实现)
-- ``ChatView``       QTextBrowser 子类:``set_entries()`` 负责显示
-
-设计约束(与项目既有约定一致):
-1. 本模块**不产生硬编码色值**(``ui_color_scan.py`` 会扫描并判为待迁 token),
-   所有颜色经 ``tokens`` 传入,默认由 ``ui_style`` 提供。
-2. 本模块**不反向引用** ``assistant`` 的 ``TOOLS``/``executor``/线程状态。
-3. 链接协议(``tool:<id>`` / ``ai:<index>``)保持不变,点击由外层 ``ChatView``
-   回调转交,避免渲染层知道业务语义。
+- ``ChatEntry``         一次展示的数据，兼容旧归档的元组格式。
+- ``message_row``       纯函数：消息 + 展开状态 → QML 角色数据。
+- ``ChatMessageModel``  增量更新的列表模型，流式回答只刷新变化的行。
+- ``ChatView``          Qt Quick 对话视图，连接聊天、任务和归档页面。
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import html
 from typing import Any, Callable, Iterable
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QMenu, QTextBrowser
+from PySide6.QtCore import (QAbstractListModel, QByteArray, QModelIndex, Property,
+                            QObject, Qt, Signal)
 
-from launcher_app.ui.ui_style import (accent_color, current_color, muted_color, popup_menu_style,
-                      success_color, text_color, warning_color, danger_color)
+from launcher_app.core.i18n import t
 
 
 # ---------------- 数据模型 ----------------
@@ -40,9 +25,8 @@ from launcher_app.ui.ui_style import (accent_color, current_color, muted_color, 
 class ChatEntry:
     """对话流里的一条展示条目。
 
-    ``kind`` 决定渲染分支;其余字段按 kind 取用(见 :func:`render_entry`)。
-    提供 ``to_dict`` / ``from_any`` 以便 ``chat_archive`` 持久化,并兼容旧的
-    裸元组格式(老归档里的 ``entries`` 仍是元组列表,必须能读回来)。
+    ``kind`` 决定 delegate 分支。``to_dict`` / ``from_any`` 用于会话归档，
+    并兼容旧归档里的裸元组格式。
     """
 
     kind: str
@@ -57,7 +41,6 @@ class ChatEntry:
     columns: list = field(default_factory=list)
     rows: list = field(default_factory=list)
 
-    # ---- 序列化 ----
     def to_dict(self) -> dict:
         data: dict[str, Any] = {"kind": self.kind}
         if self.kind == "tool":
@@ -72,7 +55,7 @@ class ChatEntry:
 
     @classmethod
     def from_any(cls, value) -> "ChatEntry | None":
-        """接受 ChatEntry / dict / 旧元组,统一成 ChatEntry。无法识别返回 None。"""
+        """接受 ChatEntry / dict / 旧元组，无法识别时返回 None。"""
         if isinstance(value, cls):
             return value
         if isinstance(value, dict):
@@ -100,7 +83,7 @@ class ChatEntry:
 
     @property
     def plain_text(self) -> str:
-        """该条目的纯文本形态(用于存档标题/日志/查询)。"""
+        """该条目的纯文本形态，用于存档标题、日志和查询。"""
         if self.kind == "tool":
             return f"[工具 {self.name}] {self.result}"
         if self.kind == "table":
@@ -109,7 +92,7 @@ class ChatEntry:
 
 
 def coerce_entries(values: Iterable) -> list[ChatEntry]:
-    """把混合来源(旧元组/新数据类/dict)的序列统一成 ChatEntry 列表。"""
+    """把混合来源（旧元组/新数据类/dict）统一成 ChatEntry 列表。"""
     out = []
     for value in values or []:
         entry = ChatEntry.from_any(value)
@@ -118,31 +101,9 @@ def coerce_entries(values: Iterable) -> list[ChatEntry]:
     return out
 
 
-# ---------------- 主题 token ----------------
-def default_tokens() -> dict:
-    """当前主题下的渲染色。集中在一处,便于测试注入固定值。"""
-    return {
-        "text": text_color(),
-        "muted": muted_color(),
-        "accent": accent_color(),
-        "success": success_color(),
-        "warning": warning_color(),
-        "danger": danger_color(),
-        "user_bg": current_color("sel_bg"),
-        "ai_bg": current_color("bg1"),
-        "border": current_color("btn_border"),
-        "row_alt": current_color("btn_bg"),
-    }
-
-
-# ---------------- 纯函数 ----------------
-def esc(text: str) -> str:
-    """HTML 转义 + 换行转 <br>(富文本里 \\n 会被当空白吞掉)。"""
-    return html.escape(str(text or "")).replace("\n", "<br>")
-
-
+# ---------------- 纯文本与表格 ----------------
 def is_long_ai(text: str) -> bool:
-    """答案是否值得折叠:多行,或单行超过一定长度。"""
+    """答案是否值得折叠：多行，或单行超过一定长度。"""
     stripped = (text or "").strip()
     if not stripped:
         return False
@@ -152,103 +113,57 @@ def is_long_ai(text: str) -> bool:
 
 
 def ai_summary(text: str, width: int = 90) -> str:
-    """长回答的折叠摘要:取第一行,超宽截断加省略号。"""
+    """长回答的折叠摘要：取第一行，超宽截断加省略号。"""
     first = (text or "").strip().split("\n", 1)[0].strip()
     if len(first) > width:
         return first[:width - 1].rstrip() + "…"
     return first
 
 
-def _bubble(body: str, bg: str, label: str, label_color: str, tokens: dict,
-            suffix: str = "") -> str:
-    return (f'<p style="background:{bg}; padding:7px 9px; border-radius:8px;">'
-            f'<b style="color:{label_color};">{label}</b><br>{body}{suffix}</p>')
-
-
-def render_table(title: str, columns: list, rows: list, tokens: dict) -> str:
-    """把结构化表格渲染成 QTextBrowser 能认的富文本表格。
-
-    注意:Qt 的富文本引擎只支持 ``<table border cellpadding cellspacing>``
-    这类 HTML4 属性,**不支持** CSS 的 ``border-collapse``。因此边框靠 border
-    属性画、斑马纹靠 ``bgcolor``,不要试图用 style 里的 border 取巧(不会生效)。
-    """
-    columns = [str(c) for c in (columns or [])]
-    rows = [list(r) for r in (rows or [])]
-    if not columns and not rows:
-        return ""
-    if not columns:
-        columns = [f"列{i + 1}" for i in range(len(rows[0]) if rows else 0)]
-
-    border = tokens["border"]
-    header_bg = tokens["row_alt"]
-    parts = []
-    if title:
-        parts.append(f'<p style="color:{tokens["muted"]}; margin-bottom:2px;">'
-                     f'<b>{esc(title)}</b></p>')
-    parts.append(f'<table border="1" cellpadding="4" cellspacing="0" '
-                 f'width="100%" style="border-color:{border};">')
-    parts.append('<tr>' + ''.join(
-        f'<th bgcolor="{header_bg}" align="left" '
-        f'style="color:{tokens["text"]};">{esc(c)}</th>' for c in columns) + '</tr>')
-    for index, row in enumerate(rows):
-        cells = []
-        for cell in row:
-            cells.append(f'<td align="left" style="color:{tokens["text"]};">'
-                         f'{esc(cell)}</td>')
-        # 斑马纹:偶数行给个浅底,长表更好读。
-        attrs = f' bgcolor="{tokens["row_alt"]}"' if index % 2 else ''
-        parts.append(f'<tr{attrs}>' + ''.join(cells) + '</tr>')
-    parts.append('</table>')
-    return ''.join(parts)
-
-
 def table_to_text(title: str, columns: list, rows: list) -> str:
-    """同一份表格数据的纯文本形态(交给模型/日志时用,避免二次实现)。"""
+    """同一份表格数据的纯文本形态，交给模型、日志和全选复制使用。"""
     columns = [str(c) for c in (columns or [])]
     rows = [list(r) for r in (rows or [])]
     lines = []
     if title:
         lines.append(title)
     if columns:
-        lines.append(' | '.join(columns))
-        lines.append('-+-'.join('-' * len(c) for c in columns))
+        lines.append(" | ".join(columns))
+        lines.append("-+-".join("-" * len(c) for c in columns))
     for row in rows:
-        lines.append(' | '.join(str(c) for c in row))
-    return '\n'.join(lines)
+        lines.append(" | ".join(str(c) for c in row))
+    return "\n".join(lines)
 
 
-# ---------------- Markdown 表格识别 ----------------
 def _split_md_row(line: str) -> list:
-    """拆一行 ``| a | b |``。两端的空单元格来自首尾竖线,需丢弃。"""
-    return [cell.strip() for cell in line.strip().strip('|').split('|')]
+    """拆一行 ``| a | b |``，丢弃首尾竖线产生的空单元格。"""
+    return [cell.strip() for cell in line.strip().strip("|").split("|")]
 
 
 def _is_md_separator(line: str) -> bool:
     """判定 ``|---|---|`` 这种分隔行。"""
     stripped = line.strip()
-    if not stripped.startswith('|'):
+    if not stripped.startswith("|"):
         return False
-    body = stripped.strip('|').strip()
-    if not body or '-' not in body:
+    body = stripped.strip("|").strip()
+    if not body or "-" not in body:
         return False
-    return all(set(cell.strip()) <= set('-: ') and '-' in cell
-               for cell in body.split('|'))
+    return all(set(cell.strip()) <= set("-: ") and "-" in cell
+               for cell in body.split("|"))
 
 
 def parse_markdown_tables(text: str) -> list:
     """从文本里提取 Markdown 表格 → [(title, columns, rows), ...]。
 
-    工具返回结构化清单时用 ``| a | b |`` 这种纯文本表格即可:**模型**看到的是
-    规整文本,便于理解;**用户**看到的是渲染层画出的真实表格。这样「工具返回
-    结构化数据」不需要给每个工具单独加一套 UI 管线,老工具也自动受益。
-    识别失败时返回空列表,由调用方回退成纯文本,不会丢内容。
+    模型侧继续使用规整纯文本；QML 收到结构化行列后用原生网格绘制。
+    识别失败时返回空列表，正文仍按纯文本完整展示。
     """
-    lines = (text or '').split('\n')
+    lines = (text or "").split("\n")
     found = []
     index = 0
     while index < len(lines) - 1:
         header, separator = lines[index], lines[index + 1]
-        if '|' not in header or not _is_md_separator(separator):
+        if "|" not in header or not _is_md_separator(separator):
             index += 1
             continue
         columns = _split_md_row(header)
@@ -257,38 +172,56 @@ def parse_markdown_tables(text: str) -> list:
             continue
         body = []
         cursor = index + 2
-        while cursor < len(lines) and '|' in lines[cursor] and lines[cursor].strip():
+        while cursor < len(lines) and "|" in lines[cursor] and lines[cursor].strip():
             cells = _split_md_row(lines[cursor])
             if len(cells) < len(columns):
-                cells += [''] * (len(columns) - len(cells))
+                cells += [""] * (len(columns) - len(cells))
             body.append(cells[:len(columns)])
             cursor += 1
-        title = ''
+        title = ""
         if index > 0:
             previous = lines[index - 1].strip()
-            if previous and '|' not in previous:
+            if previous and "|" not in previous:
                 title = previous
         found.append((title, columns, body))
         index = cursor
     return found
 
 
-def render_text_with_tables(text: str, tokens: dict) -> str:
-    """普通文本 + 内嵌 Markdown 表格 → HTML:表格画成真表,其余保持转义文本。
+def table_segment(title: str, columns: list, rows: list) -> dict:
+    """生成原生表格 delegate 使用的行列与扁平单元格。"""
+    columns = [str(c) for c in (columns or [])]
+    rows = [list(r) for r in (rows or [])]
+    if not columns and not rows:
+        return {"kind": "table", "title": "", "columnCount": 0,
+                "columns": [], "rows": [], "cells": []}
+    if not columns:
+        columns = [f"列{i + 1}" for i in range(len(rows[0]) if rows else 0)]
+    cells = [{"text": column, "header": True, "alternate": False}
+             for column in columns]
+    for index, row in enumerate(rows):
+        padded = list(row) + [""] * max(0, len(columns) - len(row))
+        for value in padded[:len(columns)]:
+            cells.append({"text": str(value), "header": False,
+                          "alternate": index % 2 == 0})
+    return {"kind": "table", "title": str(title or ""),
+            "columnCount": len(columns), "columns": columns, "rows": rows,
+            "cells": cells}
 
-    按行扫描,遇到表格区域就整块替换,因此表格前后的说明文字都会被保留。
-    """
-    lines = (text or '').split('\n')
+
+def text_segments(text: str) -> list[dict]:
+    """把普通文本和内嵌 Markdown 表格拆成 QML 原生 segment。"""
+    text = str(text or "")
+    lines = text.split("\n")
     tables = parse_markdown_tables(text)
     if not tables:
-        return esc(text) if text else ''
+        return [{"kind": "text", "text": text}] if text else []
 
-    # 标记每个表格占用的行区间:表头 + 分隔 + 数据行。
     spans = []
     consumed = set()
     for title, columns, rows in tables:
         for start in range(len(lines) - 1):
-            if start in consumed or '|' not in lines[start]:
+            if start in consumed or "|" not in lines[start]:
                 continue
             if _split_md_row(lines[start]) != columns:
                 continue
@@ -299,176 +232,266 @@ def render_text_with_tables(text: str, tokens: dict) -> str:
             consumed.update(range(start, min(end, len(lines))))
             break
 
-    parts = []
-    buffer = []
+    segments = []
     position = 0
     for start, end, title, columns, rows in sorted(spans):
-        buffer.extend(lines[position:start])
-        body = '\n'.join(buffer).strip('\n')
+        body = "\n".join(lines[position:start]).strip("\n")
         if body.strip():
-            parts.append(esc(body))
-        buffer = []
-        parts.append(render_table(title, columns, rows, tokens))
+            segments.append({"kind": "text", "text": body})
+        segments.append(table_segment(title, columns, rows))
         position = end
-    buffer.extend(lines[position:])
-    tail = '\n'.join(buffer).strip('\n')
+    tail = "\n".join(lines[position:]).strip("\n")
     if tail.strip():
-        parts.append(esc(tail))
-    return ''.join(parts)
+        segments.append({"kind": "text", "text": tail})
+    return segments
 
 
-def render_entry(entry: ChatEntry, index: int, tokens: dict, *,
-                 tool_level: Callable[[int], int] | None = None,
-                 ai_expanded: bool = False) -> str:
-    """渲染单条条目 → HTML 片段。纯函数:同样的输入永远得到同样的输出。"""
-    level_of = tool_level or (lambda _tid: 0)
+def _segments_text(segments: list[dict]) -> str:
+    parts = []
+    for segment in segments:
+        if segment["kind"] == "table":
+            value = table_to_text(segment["title"], segment["columns"], segment["rows"])
+        else:
+            value = segment["text"]
+        if value:
+            parts.append(value)
+    return "\n".join(parts)
+
+
+def _tool_level(level_of: Callable[[int], int] | None, tool_id: int) -> int:
+    try:
+        level = (level_of or (lambda _tid: 0))(tool_id)
+        return max(0, int(level or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def message_row(entry: ChatEntry, index: int, *,
+                tool_level: Callable[[int], int] | None = None,
+                expanded_ai: set | None = None) -> dict:
+    """把一条消息转换成 QML 角色；返回值不包含 HTML。"""
+    row = {"kind": entry.kind, "entryIndex": index, "label": "", "text": "",
+           "segments": [], "action": "", "actionText": "", "plainText": ""}
 
     if entry.kind == "system":
-        return f'<p style="color:{tokens["muted"]};">{esc(entry.text)}</p>'
-
+        row.update(text=entry.text, plainText=entry.text)
+        return row
     if entry.kind == "user":
-        return _bubble(esc(entry.text), tokens["user_bg"], "你",
-                       tokens["accent"], tokens)
-
+        row.update(label="你", text=entry.text, plainText=entry.text)
+        return row
     if entry.kind == "amcl":
-        return _bubble(esc(entry.text), tokens["ai_bg"], "AMCL",
-                       tokens["accent"], tokens)
-
+        row.update(label="AMCL", text=entry.text, plainText=entry.text)
+        return row
     if entry.kind == "ai":
-        body = render_text_with_tables(entry.text, tokens)
-        if not is_long_ai(entry.text):
-            return _bubble(body, tokens["ai_bg"], "AI", tokens["success"], tokens)
-        if ai_expanded:
-            # 折叠态只取首行,不可能构成完整表格 → 按纯文本处理,避免露出半截表头。
-            summary = ai_summary(entry.text)
-            return _bubble(esc(summary), tokens["ai_bg"], "AI", tokens["success"],
-                           tokens,
-                           suffix=f'… <a href="ai:{index}" '
-                                  f'style="color:{tokens["accent"]};">[展开]</a>')
-        return _bubble(body, tokens["ai_bg"], "AI", tokens["success"], tokens,
-                       suffix=f' <a href="ai:{index}" '
-                              f'style="color:{tokens["accent"]};">[收起]</a>')
-
+        long = is_long_ai(entry.text)
+        collapsed = long and index in (expanded_ai or set())
+        segments = [] if collapsed else text_segments(entry.text)
+        text = ai_summary(entry.text) if collapsed else ""
+        row.update(label="AI", text=text, segments=segments,
+                   action=f"ai:{index}" if long else "",
+                   actionText=("[展开]" if collapsed else "[收起]") if long else "",
+                   plainText=(text + ("…" if collapsed and text else ""))
+                             if collapsed else _segments_text(segments))
+        return row
     if entry.kind == "tool":
+        level = _tool_level(tool_level, entry.tool_id)
         args_text = ", ".join(f"{k}={v}" for k, v in (entry.args or {}).items())[:60]
         args_text = args_text or "(无参数)"
         full = (entry.result or "").strip()
-        # 工具结果里若含 Markdown 表格,直接画成真表(QTextBrowser 认的富文本表格)。
-        rendered = render_text_with_tables(full, tokens)
-        # 折叠级别:调用方常用 ``dict.get`` 作回调,未记录的 id 会返回 None,
-        # 因此这里必须把 None 归一成 0,否则与 >= 比较会抛 TypeError(真实崩溃点)。
-        level = level_of(entry.tool_id)
-        if level is None:
-            level = 0
+        header = f"🔧 工具 {entry.name}"
+        segments = []
         if level >= 2:
-            return (f'<p style="color:{tokens["muted"]};">🔧 工具 {esc(entry.name)}'
-                    f'({esc(args_text)})<br>&nbsp;&nbsp;→ {rendered} '
-                    f'<a href="tool:{entry.tool_id}">[收起]</a></p>')
-        if level == 1:
+            header += f"({args_text})\n  →"
+            segments = text_segments(full)
+            action_text = "[收起]"
+        elif level == 1:
             preview = (full[:60].replace("\n", " ") + "…") if len(full) > 60 else full
-            return (f'<p style="color:{tokens["muted"]};">🔧 工具 {esc(entry.name)}'
-                    f'({esc(args_text)})<br>&nbsp;&nbsp;→ {esc(preview)} '
-                    f'<a href="tool:{entry.tool_id}">[完整结果]</a></p>')
-        return (f'<p style="color:{tokens["muted"]};">🔧 工具 {esc(entry.name)} '
-                f'<a href="tool:{entry.tool_id}">[查看]</a></p>')
-
+            header += f"({args_text})\n  → {preview}"
+            action_text = "[完整结果]"
+        else:
+            action_text = "[查看]"
+        row.update(text=header, segments=segments, action=f"tool:{entry.tool_id}",
+                   actionText=action_text,
+                   plainText="\n".join(part for part in
+                                       (header, _segments_text(segments)) if part))
+        return row
     if entry.kind == "table":
-        return render_table(entry.title, entry.columns, entry.rows, tokens)
-
-    return ''
-
-
-def render_entries(entries: Iterable[ChatEntry], tokens: dict, *,
-                   tool_level: Callable[[int], int] | None = None,
-                   expanded_ai: set | None = None) -> str:
-    """把整条展示流渲染成 HTML。逐条拼接,不依赖任何全局状态。"""
-    expanded = expanded_ai or set()
-    return ''.join(
-        render_entry(entry, index, tokens, tool_level=tool_level,
-                     ai_expanded=index in expanded)
-        for index, entry in enumerate(entries))
+        segment = table_segment(entry.title, entry.columns, entry.rows)
+        segments = [segment] if segment["cells"] else []
+        row.update(segments=segments, plainText=_segments_text(segments))
+        return row
+    return row
 
 
-# ---------------- 显示部件 ----------------
-class ChatView(QTextBrowser):
-    """只负责显示的对话流控件。
+# ---------------- 原生列表模型 ----------------
+class ChatMessageModel(QAbstractListModel):
+    """把结构化消息暴露给 QML，并保留未变化行的 delegate 状态。"""
 
-    刻意**不持有**会话状态:条目、展开级别由外层(``AIChatDock``)提供,
-    本类只做「把给定条目画出来」,因此可以脱离 dock 单独构造与测试。
-    """
+    plainTextChanged = Signal()
+    _keys = ("kind", "entryIndex", "label", "text", "segments", "action",
+             "actionText", "plainText")
+    _first_role = int(Qt.ItemDataRole.UserRole) + 1
+    _role_names = dict(enumerate((QByteArray(key.encode("utf-8")) for key in _keys),
+                                 start=_first_role))
+    _role_keys = dict(enumerate(_keys, start=_first_role))
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setOpenExternalLinks(False)
-        self.setOpenLinks(False)
-        self._tokens_provider: Callable[[], dict] = default_tokens
-        self.setStyleSheet(
-            f"QTextBrowser {{ background: transparent; border: none; "
-            f"color: {text_color()}; }}")
+        self._rows: list[dict] = []
 
-    def set_tokens_provider(self, provider: Callable[[], dict]) -> None:
-        """允许外层注入主题来源(测试可注入固定 token 以避免依赖全局主题)。"""
-        self._tokens_provider = provider
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self._rows)
 
-    def contextMenuEvent(self, event):
-        """覆盖 QTextBrowser 默认英文右键菜单,提供中文"复制/全选"并跟随主题。"""
-        menu = QMenu(self)
-        menu.setStyleSheet(popup_menu_style())
+    def roleNames(self):
+        return self._role_names
 
-        copy_action = QAction("复制", self)
-        copy_action.setShortcut("Ctrl+C")
-        copy_action.setEnabled(self.textCursor().hasSelection())
-        copy_action.triggered.connect(self.copy)
-        menu.addAction(copy_action)
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        if not index.isValid() or not 0 <= index.row() < len(self._rows):
+            return None
+        key = self._role_keys.get(role)
+        return self._rows[index.row()].get(key) if key else None
 
-        menu.addSeparator()
+    @Property(str, notify=plainTextChanged)
+    def plainText(self):
+        return "\n".join(row["plainText"] for row in self._rows if row["plainText"])
 
-        select_all_action = QAction("全选", self)
-        select_all_action.setShortcut("Ctrl+A")
-        select_all_action.triggered.connect(self.selectAll)
-        menu.addAction(select_all_action)
+    def replace(self, entries: Iterable[ChatEntry], *,
+                tool_level: Callable[[int], int] | None = None,
+                expanded_ai: set | None = None) -> bool:
+        rows = [message_row(entry, index, tool_level=tool_level,
+                            expanded_ai=expanded_ai)
+                for index, entry in enumerate(entries)]
+        if rows == self._rows:
+            return False
 
-        menu.exec(event.globalPos())
+        old_plain = self.plainText
+        common = min(len(self._rows), len(rows))
+        for index in range(common):
+            if self._rows[index] == rows[index]:
+                continue
+            self._rows[index] = rows[index]
+            model_index = self.index(index, 0)
+            self.dataChanged.emit(model_index, model_index)
+
+        if len(self._rows) > len(rows):
+            first = len(rows)
+            self.beginRemoveRows(QModelIndex(), first, len(self._rows) - 1)
+            del self._rows[first:]
+            self.endRemoveRows()
+        elif len(rows) > len(self._rows):
+            first = len(self._rows)
+            self.beginInsertRows(QModelIndex(), first, len(rows) - 1)
+            self._rows.extend(rows[first:])
+            self.endInsertRows()
+
+        if self.plainText != old_plain:
+            self.plainTextChanged.emit()
+        return True
+
+
+# ---------------- 显示部件 ----------------
+def _transcript_properties(messages, window_chrome):
+    from launcher_app.ai.assistant_ui import composer_labels, screenshot_labels
+    from launcher_app.ai.quick_settings import properties as connection_properties
+    from launcher_app.extensions.skill_manager import skill_panel_labels
+
+    return {
+            "transcriptModel": messages,
+            "windowChrome": window_chrome,
+            "windowLabels": {key: "" for key in (
+                "chat", "archive", "tasks", "mode", "skills", "skillsTip",
+                "pin", "unpin", "attach", "close")},
+            "composerLabels": composer_labels(),
+            "skillsLabels": skill_panel_labels(),
+            "connectionLabels": connection_properties({})["labels"],
+            "screenshotLabels": screenshot_labels(),
+            "archiveLabels": {
+                "hint": t("把当前对话存成会话,或从归档快速恢复(恢复后可继续提问,含工具过程)。"),
+                "save": t("💾 存档当前"), "restore": t("↩ 恢复选中"), "remove": t("删 除"),
+                "entries": t("条"), "empty": t("还没有归档会话。"),
+            },
+            "labels": {
+                "pin": t("拖出图钉"), "pinTip": t("拖到对象上固定；也可以点一下，再点击目标。Esc 取消。"),
+                "pinDetail": t("内容"), "pinHint": t("固定的内容会随消息发给当前模型。"),
+                "skills": t("技能与可选功能…"), "skillsTip": t("管理 AI 技能、运行辅助和实验性工作流"),
+                "welcome": t("你想让我们在 AMCL 中构建什么？"),
+                "hint": t("可以从安装 Mod、整理实例或分析崩溃开始。"),
+                "records": t("操作记录"), "undoSetting": t("撤销设置"),
+                "copy": t("复制"), "all": t("全选"), "quote": t("引用并添加注释…"),
+            },
+        }
+
+
+class ChatViewController:
+    """Conversation model/controller methods shared by the floating and scene hosts."""
 
     def set_entries(self, entries: Iterable[ChatEntry], *,
                     tool_level: Callable[[int], int] | None = None,
                     expanded_ai: set | None = None) -> None:
-        """重绘整条展示流。部件已销毁(关闭窗口竞态)时静默忽略。
-
-        渲染异常**不再静默**:早期版本把 ``TypeError`` 一起吞掉,结果是对话区
-        空白但界面照常响应,极难定位。现在只对「C++ 对象已销毁」静默,其余异常
-        打印到 stderr 并降级为纯文本,保证消息至少可见。
-        """
-        sb = self.verticalScrollBar()
-        old_max = sb.maximum()
-        old_val = sb.value()
-        was_at_bottom = old_max <= 0 or old_val + 20 >= old_max
+        entries = coerce_entries(entries)
         try:
-            self.clear()
-        except RuntimeError:
-            return
-        try:
-            tokens = self._tokens_provider()
-            body = render_entries(entries, tokens, tool_level=tool_level,
+            self.messages.replace(entries, tool_level=tool_level,
                                   expanded_ai=expanded_ai)
-        except RuntimeError:
-            return   # C++ 对象已销毁 → 忽略
-        except Exception as exc:                      # noqa: BLE001
+        except Exception as exc:
+            # 单条异常数据不应带走整个对话；仍以原生纯文本 delegate 降级。
             import sys
-            print(f'[chat_view] 渲染失败,降级为纯文本:{type(exc).__name__}: {exc}',
-                  file=sys.stderr)
-            try:
-                body = ''.join(esc(getattr(e, 'plain_text', '') or '')
-                               for e in entries)
-            except Exception:
-                body = ''
-        try:
-            if body:
-                self.append(body)
-            # 只在用户已经在底部时自动跟到底部,否则保留当前阅读位置
-            if was_at_bottom:
-                sb.setValue(sb.maximum())
-            else:
-                sb.setValue(min(old_val, sb.maximum()))
-        except RuntimeError:
-            pass   # C++ 对象已销毁 → 忽略
+            print(f"[chat_view] 消息整理失败，降级为纯文本: {exc}", file=sys.stderr)
+            fallback = [ChatEntry(kind="system", text=entry.plain_text)
+                        for entry in entries]
+            self.messages.replace(fallback)
+
+
+class ChatScene(ChatViewController, QObject):
+    """Conversation controller bound to an AiTranscript.qml root in another scene."""
+
+    def __init__(self, host, root, messages, window_chrome=False):
+        super().__init__(host)
+        self._root = root
+        self.messages = messages
+        messages.setParent(self)
+        self.form = root.findChild(QObject, "transcript")
+        self.tools = root.findChild(QObject, "transcriptTools")
+
+    def rootObject(self):
+        return self._root
+
+    def setFocus(self):
+        self._root.forceActiveFocus()
+
+    def hasFocus(self):
+        method = getattr(self._root, "hasActiveFocus", None)
+        if callable(method):
+            return bool(method())
+        return bool(self._root.property("activeFocus"))
+
+    def isVisible(self):
+        return bool(self._root.property("visible"))
+
+    def quickWindow(self):
+        window = getattr(self._root, "window", None)
+        return window() if callable(window) else None
+
+    def create_log_page(self, maximum_lines=20000):
+        tasks = getattr(self, "tasks", None)
+        return tasks.create_log(maximum_lines) if tasks is not None else None
+
+
+def __getattr__(name):
+    # The QQuickWidget ChatView is only needed by legacy callers/tests.
+    if name != "ChatView":
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from launcher_app.ui.workspace.shared_wallpaper import SharedWallpaperSurface
+
+    class ChatView(ChatViewController, SharedWallpaperSurface):
+        """Shared, selectable conversation history for floating and focused editors."""
+
+        def __init__(self, parent=None, *, window_chrome=False):
+            messages = ChatMessageModel()
+            super().__init__("AiTranscript.qml",
+                             _transcript_properties(messages, window_chrome), parent)
+            self.messages = messages
+            messages.setParent(self)
+            self.form = self.rootObject().findChild(QObject, "transcript")
+            self.tools = self.rootObject().findChild(QObject, "transcriptTools")
+    globals()["ChatView"] = ChatView
+    return ChatView

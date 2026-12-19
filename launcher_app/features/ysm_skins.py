@@ -16,8 +16,8 @@ WATCH_MODS = ("ysm", "yes_steve_model", "yesstevemodel", "yes-steve-model")
 
 def register(api):
     def build(ctx):
-        from launcher_app.ui.pack_folder_ui import PackFolderPanel
-        return PackFolderPanel(
+        from launcher_app.ui.pack_folder_ui import pack_folder_scene
+        return pack_folder_scene(
             os.path.join(ctx.instance_dir, 'ysm'),
             title='YSM 皮肤',
             exts=('.png', '.model', '.json'),

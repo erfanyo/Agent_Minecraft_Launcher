@@ -21,7 +21,7 @@ param(
     [string]$GpgExe = "",                 # 覆盖 gpg 路径;留空则从 PATH 找
     [switch]$NoSign,                      # 跳过签名(仅打包)
     [switch]$SkipTests,                   # CI 已单独跑完整测试时使用
-    [switch]$SkipLocalAI,                 # 本轮可只构建标准版，不下载/打包 GGUF
+    [switch]$SkipLocalAI,                 # 本轮可只构建标准版，不下载/打包本地 AI 运行包
     [string]$KeyId = "erfanyo",           # 用于签名的密钥 id/uid
     [string]$PythonExe = "",              # 留空:优先项目 .venv-release,其次 .venv/PATH；随后强制检查 3.14.7
     [string]$OutputDir = ""               # 留空输出到 dist;验证时可用 .tmp\release-validation
@@ -76,12 +76,14 @@ if (-not $SkipTests) {
 }
 
 Write-Host "==> 2/5 准备并验证内置组件 ==" -ForegroundColor Cyan
-& $PythonExe tools\fetch_llamacpp.py
-if ($LASTEXITCODE -ne 0) { throw "llama.cpp 准备失败" }
 & $PythonExe tools\fetch_bridge_mod_jars.py
 if ($LASTEXITCODE -ne 0) { throw "bridge-mod 准备失败" }
 & $PythonExe tools\verify_release_inputs.py
 if ($LASTEXITCODE -ne 0) { throw "正式打包输入检查失败" }
+if (-not $SkipLocalAI) {
+    & $PythonExe tools\fetch_llamacpp.py
+    if ($LASTEXITCODE -ne 0) { throw "llama.cpp 准备失败" }
+}
 
 # ---- 3) 打包 ----
 Write-Host "==> 3/5 PyInstaller 打包 (spec) ==" -ForegroundColor Cyan
@@ -107,16 +109,16 @@ $exe = Join-Path $OutputDir $ExeName
 if (-not (Test-Path $exe)) { throw "未找到产物: $exe" }
 Write-Host "  产物: $exe" -ForegroundColor Green
 
-# The local-AI variant is a separate portable ZIP. The helper downloads (if
-# needed) and verifies the pinned GGUF before placing only that file in AMCL.
-$localAiZip = Join-Path $OutputDir "AgentMinecraftLauncher-Windows-LocalAI.zip"
+# The optional local-AI runtime is a separate ZIP containing llama.cpp and
+# the pinned GGUF. The standard exe no longer embeds llama.cpp.
+$localAiZip = Join-Path $OutputDir "AgentMinecraftLauncher-Windows-LocalAI-Runtime.zip"
 if (-not $SkipLocalAI) {
-Write-Host "==> 生成预装本地 AI 压缩包 ==" -ForegroundColor Cyan
-& $PythonExe tools\build_local_ai_bundle.py --exe $exe --output $localAiZip
-if ($LASTEXITCODE -ne 0) { throw "预装本地 AI 压缩包生成失败" }
+Write-Host "==> 生成可选本地 AI 运行包 ==" -ForegroundColor Cyan
+& $PythonExe tools\build_local_ai_bundle.py --output $localAiZip
+if ($LASTEXITCODE -ne 0) { throw "本地 AI 运行包生成失败" }
 Write-Host "  产物: $localAiZip" -ForegroundColor Green
 } else {
-    Write-Host "==> 本轮跳过本地 AI 压缩包；保留本地模型功能 ==" -ForegroundColor Yellow
+Write-Host "==> 本轮跳过可选本地 AI 运行包；标准版不包含 llama.cpp ==" -ForegroundColor Yellow
 }
 
 Write-Host "==> 4/5 成品启动检查 ==" -ForegroundColor Cyan
@@ -173,7 +175,7 @@ $hashLine = "$($hash.ToLower())  $ExeName"
 $hashLines = @($hashLine)
 if (-not $SkipLocalAI) {
     $zipHash = (Get-FileHash $localAiZip -Algorithm SHA256).Hash.ToLower()
-    $hashLines += "$zipHash  AgentMinecraftLauncher-Windows-LocalAI.zip"
+    $hashLines += "$zipHash  AgentMinecraftLauncher-Windows-LocalAI-Runtime.zip"
 }
 Set-Content -LiteralPath (Join-Path $OutputDir "SHA256SUMS.txt") -Value $hashLines -Encoding ascii
 Write-Host ""

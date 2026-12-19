@@ -40,13 +40,13 @@ class MemoryTests(unittest.TestCase):
         with patch('launcher_app.ui.memory_meter.snapshot', return_value=(16*GIB, 8*GIB)), patch('launcher_app.ui.memory_meter.history_peak', return_value=6*GIB):
             meter = MemoryMeter(lambda: 0, 'unused')
             self.assertEqual(6, meter.amount)
-            self.assertIn('6.0 GB', meter.label.text())
+            self.assertIn('6.0 GB', meter.rootObject().property("stats")["description"])
             meter.resize(500, 180)
             self.assertFalse(meter.grab().isNull())
             meter.allocation = lambda: 12
             meter.refresh()
             self.assertEqual(12, meter.amount)
-            self.assertIn('内存有点紧', meter.label.text())
+            self.assertIn('内存有点紧', meter.rootObject().property("stats")["description"])
             meter.deleteLater()
 
     def test_history_observes_java_process(self):

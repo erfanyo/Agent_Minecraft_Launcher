@@ -25,6 +25,7 @@ def test_wrapper_keeps_original_and_checks_inner(tmp_path):
     assert len(result['layers']) == 2
     assert original.read_bytes() == before
     assert result['path'] != str(original)
+    assert result['formatChecked'] is True and result['modpackFormat'] == 'ftb'
     assert result['antivirus']['status'] == 'not_requested'
 
 

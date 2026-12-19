@@ -13,48 +13,29 @@
 避免这个面板反向依赖启动器内部状态。
 
 对外暴露用于保持旧代码兼容的成员:
-- .instance_list   —— 右列「版本」标签里的实例列表(QListWidget)
-- .launch_btn      —— 左列「启动游戏」大按钮(QPushButton)
+- .instance_list   —— 右列实例列表的非 Widget 原生模型
+- .launch_btn      —— 左列「启动游戏」大按钮
 - .refresh_btn     —— 右列「版本」标签里的刷新按钮(QPushButton)
 """
 from __future__ import annotations
 from launcher_app.ui.ui_notifications import task_notice, task_warning, inline_notice, inline_warning, action_question
 from launcher_app.ui.task_center import task_question
+import os
 import sys
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal, QUrl
-from PySide6.QtGui import (QBrush, QColor, QDesktopServices, QImageReader,
+from PySide6.QtCore import Qt, Signal, QUrl, QVariantAnimation
+from PySide6.QtGui import (QBrush, QColor, QDesktopServices, QGuiApplication, QImageReader,
                            QPainter, QPixmap)
-from PySide6.QtWidgets import (
-    QApplication,
-    QButtonGroup,
-    QComboBox,
-    QDialog,
-    QFileDialog,
-    QHBoxLayout,
-    QInputDialog,
-    QLabel,
-    QListWidget,
-    QMenu,
-    QMessageBox,
-    QPlainTextEdit,
-    QProgressDialog,
-    QPushButton,
-    QSizePolicy,
-    QTabWidget,
-    QToolButton,
-    QVBoxLayout,
-    QWidget,
-)
+from launcher_app.ui.dialog_buttons import StandardButton
 
+from launcher_app.ui.file_picker import pick_file, pick_folder
 from launcher_app.core.i18n import t
 from settings import load_settings, save_settings
-from launcher_app.ui.ui_style import (card_btn_style, current_color, hover_bg, launch_btn_style, list_style,
+from launcher_app.ui.ui_style import (current_color, hover_bg, list_style,
                       accent_color, is_dark_mode, muted_color, panel_style,
-                      popup_menu_style, success_color, tab_style, text_color, set_style,
-                      apply_card_shadow)
+                      success_color, text_color, set_style)
 
 # 登录方式:offline(离线昵称)/ microsoft(微软正版,设备码流)
 LOGIN_OFFLINE = "offline"
@@ -80,7 +61,7 @@ _AVATAR_SCALE = 0.5
 
 
 def _avatar_pixmap(name: str, size: int = _AVATAR_BASE) -> QPixmap:
-    """按昵称生成一个圆形占位头像。
+    """按昵称生成一个方形占位头像。
 
     后期接入真实皮肤/头像系统:只要换成按玩家皮肤生成 pixmap(签名同 `(name, size)`),
     这里即可无缝替换为皮肤头像,无需改动调用方。
@@ -92,7 +73,7 @@ def _avatar_pixmap(name: str, size: int = _AVATAR_BASE) -> QPixmap:
     idx = sum(ord(c) for c in (name or "?")) % len(_AVATAR_PALETTE)
     painter.setBrush(QBrush(QColor(_AVATAR_PALETTE[idx])))
     painter.setPen(Qt.PenStyle.NoPen)
-    painter.drawEllipse(0, 0, size, size)
+    painter.drawRect(0, 0, size, size)
     painter.setPen(QColor("white"))
     font = painter.font()
     font.setPointSizeF(size * 0.42)
@@ -167,117 +148,95 @@ def _server_avatar_pixmap(server, size: int = _AVATAR_BASE) -> QPixmap:
         return _server_fallback_pixmap(size)
 
 
-class LoginCard(QWidget):
-    """登录卡片：两种身份各有独立的可切换账号列表。"""
+from launcher_app.ui.workspace.quick_dialog import QuickDialog
 
-    changed = Signal()          # 昵称/登录方式变化 → 让启动器重读设置
-    open_settings_requested = Signal()
-    _avatar_ready = Signal(str, bytes)   # UUID + 头像，避免切换账号后显示旧头像
 
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._avatar_size = _AVATAR_BASE   # 当前头像尺寸(随窗口自适应)
-        self._name = ""
+from launcher_app.ui.workspace.quick_image import pixmap_url
+
+
+class AccountSurfaceController:
+    @staticmethod
+    def account_labels():
+        from launcher_app.ui.theme_icon import theme_icon
+        return dict(online=t("正版"), offline=t("离线"), skin=t("皮肤画板"),
+                    shirt=pixmap_url(theme_icon("shirt", 20).pixmap(20, 20)),
+                    offlinePrompt=t("VERSION_HOME_OFFLINE_IN_GAME_NAME"),
+                    offlineAddTitle=t('添加离线账号'),
+                    offlineRenameTitle=t("VERSION_HOME_EDIT_OFFLINE_NAME_TITLE"),
+                    offlineRemoveTitle=t('移除离线账号'),
+                    offlineRemovePrompt=t('从启动器移除当前离线昵称？存档文件不会删除。'),
+                    offlineRemoveConfirm=t('移除'),
+                    onlineRemoveTitle=t('移除正版账号'),
+                    onlineRemovePrompt=t('从本机移除当前正版账号的登录凭证？再次使用需要重新授权。'),
+                    onlineRemoveConfirm=t('移除'),
+                    offlineConfirm=t("确定"),
+                    offlineCancel=t("取消"))
+
+    def bind_account(self, form):
+        self.form = form
+        self._avatar_size = _AVATAR_BASE
         self._server_mode = False
         self._server = None
         self._avatar_ready.connect(self._apply_avatar_bytes)
-        self._build_ui()
+        self.form.populate.connect(self._populate_accounts)
+        self.form.action.connect(self._account_action)
         self.refresh()
 
-    def _build_login_menu(self, method):
-        """在正版和离线按钮各自的下拉菜单中管理账号。"""
-        menu = self.online_btn.menu() if method == LOGIN_MICROSOFT else self.offline_btn.menu()
-        menu.clear()
-        s = load_settings()
+    def _dialog_parent(self):
+        return self if getattr(self, "isWidgetType", lambda: False)() else getattr(self, "host", self)
+
+    def _populate_accounts(self, online):
         from launcher_app.core.accounts import offline_names, microsoft_accounts
-        if method == LOGIN_MICROSOFT:
-            active = str((s.get('ms_credentials') or {}).get('uuid') or '').replace('-', '').lower()
-            accounts = microsoft_accounts(s)
-            for account in accounts:
-                uuid = account['uuid']
-                action = menu.addAction(account.get('username') or 'Minecraft')
-                action.setCheckable(True)
-                action.setChecked(str(uuid).replace('-', '').lower() == active)
-                action.triggered.connect(lambda _checked=False, value=uuid: self._choose_microsoft_account(value))
-            if accounts:
-                menu.addSeparator()
-            menu.addAction(t('添加正版账号…'), self._do_microsoft_login)
+        settings = load_settings()
+        rows = []
+        def add(key, label, value="", account=False, current=False, enabled=True):
+            rows.append(dict(key=key, label=label, value=value, account=account, current=current, enabled=enabled))
+        if online:
+            active = str((settings.get("ms_credentials") or {}).get("uuid") or "").replace("-", "").lower()
+            for account in microsoft_accounts(settings):
+                uuid = account["uuid"]
+                add("selectOnline", account.get("username") or "Minecraft", uuid, True,
+                    str(uuid).replace("-", "").lower() == active)
+            add("addOnline", t("添加正版账号…"))
             if active:
-                menu.addAction(t('🌐 换皮肤 / 我的账号'), self._open_minecraft_account)
-                menu.addAction(t('移除当前正版账号…'), self._logout_microsoft)
+                add("website", t("🌐 换皮肤 / 我的账号"))
+                add("removeOnline", t("移除当前正版账号…"))
         else:
-            current = str(s.get('username') or '')
-            names = offline_names(s)
+            names = offline_names(settings)
             for name in names:
-                action = menu.addAction(name)
-                action.setCheckable(True)
-                action.setChecked(name == current)
-                action.triggered.connect(lambda _checked=False, value=name: self._choose_offline_account(value))
-            if names:
-                menu.addSeparator()
-            menu.addAction(t('添加离线账号…'), self._add_offline_account)
-            menu.addAction(t('修改当前离线昵称…'), self._change_offline_name)
-            remove_action = menu.addAction(t('移除当前离线账号…'), self._remove_offline_account)
-            remove_action.setEnabled(len(names) > 1)
+                add("selectOffline", name, name, True, name == settings.get("username"))
+            add("addOffline", t("添加离线账号…"))
+            add("rename", t("修改当前离线昵称…"))
+            add("removeOffline", t("移除当前离线账号…"), enabled=len(names) > 1)
+        self.form.setProperty("options", rows)
 
-    def _build_ui(self):
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setObjectName("loginCard")
-        self.setMinimumHeight(182)
-        set_style(self, lambda: f"#loginCard {{ {panel_style()} }}")
-        apply_card_shadow(self)
+    def _account_action(self, key, value):
+        if key == "selectOffline":
+            self._choose_offline_account(value)
+        elif key == "selectOnline":
+            self._choose_microsoft_account(value)
+        elif key == "addOffline":
+            self._add_offline_account(value)
+        elif key == "rename":
+            self._change_offline_name(value)
+        elif key == "removeOffline":
+            self._remove_offline_account()
+        elif key == "removeOnline":
+            self._logout_microsoft()
+        else:
+            actions = dict(online=self._select_online_mode, offline=self._select_offline_mode,
+                           addOnline=self._do_microsoft_login, website=self._open_minecraft_account,
+                           skin=self.open_skin_studio)
+            actions[key]()
 
-        self.avatar_label = QLabel()
-        self.avatar_label.setFixedSize(self._avatar_size, self._avatar_size)
-        self.avatar_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    def skin_anchor(self):
+        from PySide6.QtCore import QObject, QPointF
+        button = self.form.findChild(QObject, "skinButton")
+        return button.mapToScene(QPointF(button.width()/2, button.height()/2)).toPoint()
 
-        self.name_label = QLabel()
-        self.name_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        set_style(self.name_label, lambda: f"font-weight: bold; font-size: 17px; color: {text_color()};")
-
-        self.status_label = QLabel()
-        self.status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        set_style(self.status_label, lambda: f"color: {muted_color()};")
-
-        # 按钮正文快速切换；右侧箭头展开该方式的账号与管理操作。
-        self.login_mode_group = QButtonGroup(self)
-        self.login_mode_group.setExclusive(True)
-        self.online_btn = QToolButton()
-        self.offline_btn = QToolButton()
-        self.online_btn.setText(t("正版"))
-        self.offline_btn.setText(t("离线"))
-        for button in (self.online_btn, self.offline_btn):
-            button.setCheckable(True)
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
-            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-            button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            self.login_mode_group.addButton(button)
-            set_style(button, lambda: (
-                f"QToolButton {{ color: {text_color()}; background: {hover_bg()};"
-                " border: none; padding: 5px 12px; border-radius: 7px; }"
-                f"QToolButton:checked {{ color: {accent_color()}; font-weight: bold;"
-                f" border: 1px solid {accent_color()}; }}"))
-        for button, method in ((self.online_btn, LOGIN_MICROSOFT),
-                               (self.offline_btn, LOGIN_OFFLINE)):
-            menu = QMenu(button)
-            set_style(menu, popup_menu_style)
-            button.setMenu(menu)
-            menu.aboutToShow.connect(lambda value=method: self._build_login_menu(value))
-        self.online_btn.clicked.connect(self._select_online_mode)
-        self.offline_btn.clicked.connect(self._select_offline_mode)
-        mode_row = QHBoxLayout()
-        mode_row.setSpacing(4)
-        mode_row.addWidget(self.online_btn, 1)
-        mode_row.addWidget(self.offline_btn, 1)
-
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 14, 12, 12)
-        lay.setSpacing(6)
-        lay.addWidget(self.avatar_label, 0, Qt.AlignmentFlag.AlignCenter)
-        lay.addWidget(self.name_label)
-        lay.addWidget(self.status_label)
-        lay.addLayout(mode_row)
+    def open_skin_studio(self):
+        host = self._dialog_parent()
+        host.window().open_skin_editor(host)
 
     def _choose_microsoft_account(self, uuid):
         from launcher_app.core.accounts import select_microsoft
@@ -307,39 +266,6 @@ class LoginCard(QWidget):
     def _select_offline_mode(self):
         self._play_offline_keep_creds()
 
-    def resizeEvent(self, event):
-        """窗口/卡片变小时主动缩小头像与昵称字号,避免与下方信息重叠。"""
-        super().resizeEvent(event)
-        self._apply_avatar_size()
-
-    def _apply_avatar_size(self):
-        """按卡片实际高度计算头像尺寸(高度越紧越小),并同步昵称字号。
-
-        之前按"可用空间"算,但卡片有 ~156px 内容最小高度,空间一直够,头像不缩;
-        且卡片被布局压到 ~142px 时头像仍 64,昵称会叠到头像上。
-        这里改为:高度宽裕(≥150)用默认 64;高度不足时用「卡片高 − 下方信息固定高」,
-        保证昵称/登录方式始终有空间,不再重叠。"""
-        h = self.height()
-        if h >= 220:
-            size = _AVATAR_BASE
-        else:
-            # 下方只保留昵称、状态与两个登录按钮。
-            size = int(round(max(_AVATAR_MIN, min(_AVATAR_BASE, h - 115))))
-        if size != self._avatar_size:
-            self._avatar_size = size
-            self.avatar_label.setFixedSize(size, size)
-            self.avatar_label.setPixmap(
-                _server_avatar_pixmap(self._server, size) if self._server_mode
-                else _avatar_pixmap(self._name or "Steve", size))
-        # 昵称字号跟随空间:头像很小(空间紧张)时缩小文字,恢复时回到默认
-        if size <= 40:
-            fs = max(12, int(size * 0.36))
-            set_style(self.name_label, lambda fs=fs:
-                      f"font-weight: bold; font-size: {fs}px; color: {text_color()};")
-        else:
-            set_style(self.name_label, lambda:
-                      f"font-weight: bold; font-size: 17px; color: {text_color()};")
-
     def refresh(self):
         """根据最新设置刷新:头像/昵称/登录方式。"""
         if self._server_mode:
@@ -350,10 +276,9 @@ class LoginCard(QWidget):
         cred = self._settings.get("ms_credentials") or {}
         has_creds = bool(cred.get("uuid"))
         allow_offline = (not force_online) or has_creds
-        self.offline_btn.setEnabled(allow_offline)
-        self.offline_btn.setToolTip(t('请先登录正版账号') if not allow_offline else t('切换到离线昵称，保留正版凭证'))
-        self.online_btn.setChecked(method == LOGIN_MICROSOFT or not allow_offline)
-        self.offline_btn.setChecked(method == LOGIN_OFFLINE and allow_offline)
+        self.form.setProperty("offlineAllowed", allow_offline)
+        self.form.setProperty("offlineHint", t("请先登录正版账号") if not allow_offline else t("切换到离线昵称，保留正版凭证"))
+        self.form.setProperty("online", method == LOGIN_MICROSOFT or not allow_offline)
         logged_in = (method == LOGIN_MICROSOFT) and has_creds
         if logged_in:
             name = cred.get("username", "Minecraft")
@@ -364,21 +289,21 @@ class LoginCard(QWidget):
         else:
             name = self._settings.get("username", "Steve") or "Steve"
         self._name = name
-        self.avatar_label.setPixmap(_avatar_pixmap(name, self._avatar_size))
-        self.name_label.setText(name)
+        self.form.setProperty("avatar", pixmap_url(_avatar_pixmap(name, self._avatar_size)))
+        self.form.setProperty("playerName", name)
         # 状态文案
         if logged_in:
-            self.status_label.setText(t("VERSION_HOME_MS_SIGNED_IN"))
+            self.form.setProperty("status", t("VERSION_HOME_MS_SIGNED_IN"))
         elif has_creds:
-            self.status_label.setText(t("VERSION_HOME_OFFLINE_NAME_EDITABLE"))
+            self.form.setProperty("status", t("VERSION_HOME_OFFLINE_NAME_EDITABLE"))
         elif force_online:
-            self.status_label.setText(t("未登录正版 · 点下方“正版”登录"))
+            self.form.setProperty("status", t("未登录正版 · 点下方“正版”登录"))
         elif method == LOGIN_OFFLINE:
-            self.status_label.setText(t("VERSION_HOME_OFFLINE_NAME_EDITABLE"))
+            self.form.setProperty("status", t("VERSION_HOME_OFFLINE_NAME_EDITABLE"))
         else:
             label = next((lbl for key, lbl, _tp in _LOGIN_METHODS if key == method),
                          "离线模式")
-            self.status_label.setText(label)
+            self.form.setProperty("status", label)
         # 正版模式显示当前账号的皮肤；迟到的旧账号头像会被忽略。
         if logged_in:
             self._fetch_avatar_async(cred.get("uuid", ""))
@@ -410,56 +335,50 @@ class LoginCard(QWidget):
             from PySide6.QtCore import QByteArray as _QBA
             pm = _QPixmap()
             if pm.loadFromData(_QBA(data)) and not pm.isNull():
-                self.avatar_label.setPixmap(
-                    pm.scaled(self._avatar_size, self._avatar_size,
-                              Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                              Qt.TransformationMode.SmoothTransformation))
+                self.form.setProperty("avatar", pixmap_url(pm))
         except Exception:
             pass
 
     def set_server_mode(self, server=None):
         self._server_mode = True
         self._server = server
-        self.avatar_label.setPixmap(_server_avatar_pixmap(server, self._avatar_size))
-        self.name_label.setText("Server")
-        self.name_label.show()
-        self.status_label.hide()
-        self.online_btn.hide()
-        self.offline_btn.hide()
+        self.form.setProperty("server", True)
+        self.form.setProperty("playerName", "Server")
+        self.refresh_visual()
 
     def set_player_mode(self):
-        if not self._server_mode:
-            return
-        self._server_mode = False
-        self._server = None
-        self.name_label.show()
-        self.status_label.show()
-        self.online_btn.show()
-        self.offline_btn.show()
-        self.refresh()
+        if self._server_mode:
+            self._server_mode = False
+            self._server = None
+            self.form.setProperty("server", False)
+            self.refresh()
 
     def refresh_visual(self):
         if self._server_mode:
-            self.avatar_label.setPixmap(
-                _server_avatar_pixmap(self._server, self._avatar_size))
+            self.form.setProperty("avatar", pixmap_url(_server_avatar_pixmap(self._server, self._avatar_size)))
 
-    def _change_offline_name(self):
+    def _offline_editor_error(self, message):
+        self.form.setProperty("offlineEditorError", message)
+
+    def _close_offline_editor(self):
+        self.form.setProperty("offlineEditorVisible", False)
+        self.form.setProperty("offlineEditorError", "")
+        self.form.setProperty("offlineEditorMode", "")
+        self.form.setProperty("offlineEditorText", "")
+
+    def _change_offline_name(self, new_name: str = ""):
         """修改当前离线账号的昵称，保留其他离线账号。"""
         from launcher_app.core.accounts import offline_names
         from settings import update_settings
         cur = load_settings().get("username", "Steve")
-        new, ok = QInputDialog.getText(self, t("VERSION_HOME_EDIT_OFFLINE_NAME_TITLE"),
-                                       t("VERSION_HOME_OFFLINE_IN_GAME_NAME"),
-                                       text=cur)
-        if not ok:
-            return
-        new = new.strip()
+        new = (new_name or "").strip()
         if not self._valid_offline_name(new):
+            self._offline_editor_error(t("昵称需为 3–16 位英文字母、数字或下划线。"))
             return
         names = offline_names(load_settings())
         if new.casefold() != cur.casefold() and any(
                 name.casefold() == new.casefold() for name in names):
-            inline_notice(self, t('昵称已存在'), t('这个离线昵称已在列表中，直接从下拉框切换即可。'))
+            self._offline_editor_error(t("这个离线昵称已在列表中，直接从下拉框切换即可。"))
             return
         def change(settings):
             settings["offline_accounts"] = [new if item.casefold() == cur.casefold() else item
@@ -467,40 +386,36 @@ class LoginCard(QWidget):
             settings["username"] = new
         update_settings(change)
         self.refresh()
+        self._close_offline_editor()
         self.changed.emit()
 
     def _valid_offline_name(self, name):
         import re
         if re.fullmatch(r"[A-Za-z0-9_]{3,16}", name or ""):
             return True
-        inline_warning(self, t('离线昵称无效'), t('昵称需为 3–16 位英文字母、数字或下划线。'))
+            inline_warning(self._dialog_parent(), t('离线昵称无效'), t('昵称需为 3–16 位英文字母、数字或下划线。'))
         return False
 
-    def _add_offline_account(self):
+    def _add_offline_account(self, name: str = ""):
         from launcher_app.core.accounts import offline_names, select_offline
-        name, ok = QInputDialog.getText(self, t('添加离线账号'), t('游戏内昵称（3–16 位）：'))
-        if not ok:
-            return
-        name = name.strip()
+        name = (name or "").strip()
         if not self._valid_offline_name(name):
+            self._offline_editor_error(t("昵称需为 3–16 位英文字母、数字或下划线。"))
             return
         if any(existing.casefold() == name.casefold() for existing in offline_names(load_settings())):
-            inline_notice(self, t('昵称已存在'), t('这个昵称已在列表中，直接从下拉框切换即可。'))
+            self._offline_editor_error(t("这个昵称已在列表中，直接从下拉框切换即可。"))
             return
         select_offline(name)
         self.refresh()
+        self._close_offline_editor()
         self.changed.emit()
 
     def _remove_offline_account(self):
         from launcher_app.core.accounts import remove_offline
         name = load_settings().get("username", "Steve")
-        if action_question(self, t('移除离线账号'),
-                t('从启动器移除离线昵称 {v0}？存档文件不会删除。').format(v0=(name)),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.Yes) != QMessageBox.StandardButton.Yes:
-            return
         remove_offline(name)
         self.refresh()
+        self._close_offline_editor()
         self.changed.emit()
 
     # ---- 微软正版登录 ----
@@ -514,101 +429,59 @@ class LoginCard(QWidget):
             done = _Sig(object)
             fail = _Sig(str)
 
-        bridge = _Bridge(self)
+        # The shared home scene mixes this controller into a plain Python
+        # AccountCard controller, so it is not a QObject. Parent the Qt bridge
+        # to the host when embedded; the legacy QWidget LoginCard can parent
+        # itself as before.
+        parent = self if isinstance(self, QObject) else getattr(self, "host", None)
+        bridge = _Bridge(parent)
         auth = MsAuth()
         state = {"code": "", "url": "", "closed": False}
-        dlg = QDialog(self)
-        dlg.setWindowTitle(t("微软登录 · 请在浏览器完成授权"))
-        dlg.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
-        dlg.setMinimumSize(520, 300)
-        dl = QVBoxLayout(dlg)
-        title = QLabel(t("正在连接微软账号服务…"))
-        title.setWordWrap(True)
-        dl.addWidget(title)
-        code_lbl = QLabel("")
-        code_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        code_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        url_lbl = QLabel("")
-        url_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        url_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        dl.addWidget(code_lbl)
-        dl.addWidget(url_lbl)
-        btn_row = QHBoxLayout()
-        copy_btn = QPushButton(t("复制代码"))
-        copy_url_btn = QPushButton(t("复制网址"))
-        open_btn = QPushButton(t("打开授权页面"))
-        copy_btn.setEnabled(False)
-        copy_url_btn.setEnabled(False)
-        open_btn.setEnabled(False)
-        for button in (copy_btn, copy_url_btn, open_btn):
-            set_style(button, card_btn_style)
-        btn_row.addWidget(copy_btn)
-        btn_row.addWidget(copy_url_btn)
-        btn_row.addWidget(open_btn)
-        dl.addLayout(btn_row)
-        wait = QLabel(t("网络慢时可能需要稍等。授权网页也可在手机上打开，启动器仍需连接微软与 Minecraft 服务。"))
-        wait.setWordWrap(True)
-        wait.setStyleSheet(f"color: {muted_color()};")
-        dl.addWidget(wait)
-        close_btn = QPushButton(t("取消"))
-        close_btn.clicked.connect(dlg.reject)
-        dl.addWidget(close_btn, 0, Qt.AlignmentFlag.AlignRight)
+        dlg = QuickDialog(self._dialog_parent(), "AccountDialog.qml", t("微软登录 · 请在浏览器完成授权"), (520, 300), dict(
+            instruction=t("正在连接微软账号服务…"),
+            hint=t("网络慢时可能需要稍等。授权网页也可在手机上打开，启动器仍需连接微软与 Minecraft 服务。"),
+            labels=dict(copy=t("复制代码"), copyUrl=t("复制网址"), open=t("打开授权页面"), cancel=t("取消"))))
+        dlg.setFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+        form = dlg.content
 
         def code_ready(info):
             if state["closed"]:
                 return
             state["code"] = str(info.get("user_code") or "").strip()
             state["url"] = info.get("verification_uri", "")
-            title.setText(t("请在浏览器输入设备代码，授权后保持此窗口打开："))
-            code_lbl.setText(f"<span style='font-size:28px;font-weight:bold;'>{state['code']}</span>")
-            url_lbl.setText(state["url"])
-            copy_btn.setEnabled(bool(state["code"]))
-            copy_url_btn.setEnabled(bool(state["url"]))
-            open_btn.setEnabled(bool(state["url"]))
+            form.setProperty("instruction", t("请在浏览器输入设备代码，授权后保持此窗口打开："))
+            form.setProperty("code", state["code"])
+            form.setProperty("urlText", state["url"])
             if state["url"]:
                 QDesktopServices.openUrl(QUrl(state["url"]))
 
         def finish(result):
             if state["closed"]:
                 return
-            dlg.accept()
+            dlg.close()
             self._finish_ms_login(result)
 
         def failed(message):
             if state["closed"]:
                 return
-            dlg.reject()
-            inline_warning(self, t('微软登录'), message)
+            dlg.close()
+            inline_warning(self._dialog_parent(), t('微软登录'), message)
 
         bridge.code_ready.connect(code_ready)
         bridge.done.connect(finish)
         bridge.fail.connect(failed)
-        def copy_device_code():
-            code = state['code']
-            if state['closed'] or not code:
+        def copy_value(is_code):
+            value = state["code" if is_code else "url"]
+            if state["closed"] or not value:
                 return
-            try:
-                clipboard = QApplication.clipboard()
-                clipboard.setText(code)
-                if clipboard.text() != code:
-                    raise RuntimeError('剪贴板未能保存设备代码')
-            except Exception:
-                copy_btn.setText(t('重新复制'))
-                inline_warning(dlg, t('复制失败'),
-                                    t('无法写入系统剪贴板，请重试或选中上方设备代码，按 Ctrl+C 复制。'))
-                return
-            from launcher_app.ui.ui_feedback import copy_with_feedback
-            copy_with_feedback(copy_btn, code)
-            wait.setText(t('设备代码已复制，请在微软授权网页中粘贴。授权后保持此窗口打开。'))
-        copy_btn.clicked.connect(copy_device_code)
-        def copy_login_url():
-            if state['closed'] or not state['url']:
-                return
-            from launcher_app.ui.ui_feedback import copy_with_feedback
-            copy_with_feedback(copy_url_btn, state['url'])
-        copy_url_btn.clicked.connect(copy_login_url)
-        open_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(state["url"])))
-
+            clipboard = QGuiApplication.clipboard()
+            clipboard.setText(value)
+            if clipboard.text() != value:
+                form.setProperty("hint", t("无法写入系统剪贴板，请重试或选中上方设备代码，按 Ctrl+C 复制。"))
+            else:
+                form.setProperty("hint", t("设备代码已复制，请在微软授权网页中粘贴。授权后保持此窗口打开。") if is_code else t("已复制"))
+        form.copyRequested.connect(copy_value)
+        form.openUrl.connect(lambda: QDesktopServices.openUrl(QUrl(state["url"])))
         def worker():
             try:
                 info = auth.start_device_code()
@@ -622,10 +495,20 @@ class LoginCard(QWidget):
                 if not state["closed"]:
                     bridge.fail.emit(f"{error}\n\n请确认能连接 login.live.com、Xbox Live 和 Minecraft 服务；网络较慢时可稍后重试。")
 
+        dlg.visibleChanged.connect(lambda visible: state.update(closed=True) if not visible else None)
+        owner = self if isinstance(self, QObject) else getattr(self, "host", None)
+        if owner is not None:
+            owner.destroyed.connect(dlg.close)
         threading.Thread(target=worker, daemon=True).start()
-        dlg.exec()
-        state["closed"] = True
-        auth.cancel()
+        try:
+            dlg.exec()
+        finally:
+            state["closed"] = True
+            auth.cancel()
+            dlg.deleteLater()
+            from shiboken6 import isValid
+            if isValid(bridge):
+                bridge.deleteLater()
 
     def _finish_ms_login(self, result: dict):
         """登录成功：按 UUID 加入正版账号列表，并设为当前账号。"""
@@ -635,8 +518,7 @@ class LoginCard(QWidget):
         self.changed.emit()
         # 让主窗口也能用上(刷新标题栏/当前实例等)
         try:
-            from PySide6.QtWidgets import QApplication
-            mw = QApplication.activeWindow()
+            mw = QGuiApplication.focusWindow()
             if mw is not None and hasattr(mw, "_on_login_changed"):
                 mw._on_login_changed()
         except Exception:
@@ -653,13 +535,9 @@ class LoginCard(QWidget):
         uuid = account.get("uuid")
         if not uuid:
             return
-        if action_question(self, t('移除正版账号'),
-                t('从本机移除 {v0} 的登录凭证？再次使用需要重新授权。').format(v0=(account.get('username') or '当前账号')),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.Yes) != QMessageBox.StandardButton.Yes:
-            return
         remove_microsoft(uuid)
         self.refresh()
+        self._close_offline_editor()
         self.changed.emit()
 
     def _play_offline_keep_creds(self):
@@ -692,219 +570,11 @@ class LoginCard(QWidget):
             self.changed.emit()
 
 
-class InstanceSettingsCard(QWidget):
-    """当前实例卡片:显示选中的实例关键信息,**点击进入详情**。
+class VersionHomeController:
+    """Shared state and action logic for VersionHome; mixed into the QWidget view."""
 
-    详情入口从「顶部标签页」收敛到这张卡片——卡片本来就是「当前选择」的展示区,
-    点它看详情符合直觉,也不用再占一行按钮。
-    """
-
-    clicked = Signal()
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._inst = None
-        self._build_ui()
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip(t('点击查看当前实例 / 服务端的详情'))
-
-    def mouseReleaseEvent(self, event):
-        """整张卡片可点(左键);其它按键交给基类,避免抢掉右键菜单之类。"""
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.clicked.emit()
-            event.accept()
-            return
-        super().mouseReleaseEvent(event)
-
-    def _build_ui(self):
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setObjectName("instCard")
-        set_style(self, lambda: f"#instCard {{ {panel_style()} }}")
-        apply_card_shadow(self)
-
-        self.title = QLabel(t("VERSION_HOME_CURRENT_SELECTION"))
-        set_style(self.title, lambda: f"font-weight: bold; font-size: 13px; color: {muted_color()};")
-        self.inst_label = QLabel(t("VERSION_HOME_NO_INSTANCE_SELECTED"))
-        self.inst_label.setWordWrap(True)
-        set_style(self.inst_label, lambda: f"font-weight: bold; font-size: 14px; color: {text_color()};")
-
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 12, 12, 12)
-        lay.setSpacing(6)
-        lay.addWidget(self.title)
-        lay.addWidget(self.inst_label)
-
-    def set_instance(self, inst: dict | None):
-        """更新「当前选择」信息。inst 为 None 表示未选择。"""
-        self._inst = inst
-        if inst is None:
-            self.inst_label.setText(t("VERSION_HOME_NO_INSTANCE_SELECTED"))
-        else:
-            self.inst_label.setText(inst.get("name") or inst.get("id", "?"))
-
-    def set_server(self, server: dict | None):
-        self._inst = None
-        self.title.setText(t('当前服务端'))
-        if not server:
-            self.inst_label.setText(t('请选择一个服务端'))
-            return
-        report = server.get('report') or {}
-        entry = server.get('launchJar') or '自动识别启动入口'
-        self.inst_label.setText(
-            t('{v0}\n{v1} · MC {v2}\n入口：{v3}').format(v0=(server.get('name') or server.get('id', '?')), v1=(report.get('loader', 'unknown')), v2=(report.get('minecraftVersion') or '版本待确认'), v3=(entry)))
-
-    def set_client_mode(self, inst: dict | None):
-        self.title.setText(t("VERSION_HOME_CURRENT_SELECTION"))
-        self.set_instance(inst)
-
-
-class VersionHome(QWidget):
-    """「我的版本」首页(仿 PCL2)。"""
-
-    open_instance_manager_requested = Signal(object)  # inst dict 或 None
-    open_settings_requested = Signal()
-    login_changed = Signal()
-    one_click_config_requested = Signal(str)  # "bridge"/"rcon"/"auto" → 主窗口处理
-    import_modpack_requested = Signal()       # 导入整合包
-    import_cloud_requested = Signal()
-    open_resources_requested = Signal(int)    # 资源中心页:1新建游戏 / 3下载 Mod
-    tutorial_requested = Signal()            # 打开新手教程
-    instance_selected = Signal(object)       # 选中实例(或 None)→ 主窗口 显示/隐藏「实例详情」标签页
-    refresh_requested = Signal()             # 切回「实例」标签页请求刷新(无刷新按钮,自动刷)
-    launch_requested = Signal(object)        # 键盘回车启动选中实例(遥控器式导航)
-    instance_details_requested = Signal()    # 左侧「实例详情」→ 主窗口切到详情页
-    smart_import_requested = Signal(str)     # 指定路径的智能导入
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._server_mode = False
-        self._smart_import_enabled = False
-        self._build_ui()
-        self._on_selection_changed(None, None)
-        # 更新日志已搬到「设置 → 系统 → 更新日志」按需打开(见 changelog_dialog),
-        # 因此这里不再启动时预拉取:省一次网络请求,也少一个后台线程。
-
-    # ---------- UI 搭建 ----------
-    def _build_ui(self):
-        main = QHBoxLayout(self)
-        main.setContentsMargins(14, 14, 14, 14)
-        main.setSpacing(14)
-        self._left_panel = self._build_left()
-        self._right_panel = self._build_right()
-        # Ignore changing text size hints (for example “服务端管理”) so both
-        # modes reuse the exact same 1:2 geometry without a one-frame jump.
-        self._left_panel.setMinimumWidth(0)
-        self._right_panel.setMinimumWidth(0)
-        self._left_panel.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
-        self._right_panel.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
-        main.addWidget(self._left_panel, 1)
-        main.addWidget(self._right_panel, 2)
-        main.setStretch(0, 1)
-        main.setStretch(1, 2)
-
-    def _build_left(self) -> QWidget:
-        """左列:登录 + 当前实例 + 启动按钮 + 启动器设置/管理。"""
-        left = QWidget()
-        lay = QVBoxLayout(left)
-        lay.setSpacing(12)
-
-        # 登录卡片
-        self.login_card = LoginCard()
-        self.login_card.changed.connect(self.login_changed.emit)
-        self.login_card.open_settings_requested.connect(self.open_settings_requested.emit)
-        lay.addWidget(self.login_card)
-
-        # 当前实例卡片:点击即进入详情(详情入口不再占用按钮行)
-        self.inst_card = InstanceSettingsCard()
-        self.inst_card.clicked.connect(self.instance_details_requested.emit)
-        lay.addWidget(self.inst_card)
-
-        lay.addStretch(1)
-
-        # 「实例详情」按钮:紧贴启动按钮上方,按模式路由(客户端实例 / 服务端)。
-        # 行2(新建游戏 / 下载 Mod)已移除:这两个功能在「下载新资源」页本就有,
-        # 新手教程会说明;少一行按钮让左列更清爽。
-        self.details_btn = QPushButton(t("实例详情"))
-        self.details_btn.setToolTip(t('查看当前实例/服务端的详细信息、Mod、配置与日志'))
-        self.details_btn.setMinimumHeight(44)
-        self.details_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        set_style(self.details_btn, card_btn_style)
-        self.details_btn.clicked.connect(self.instance_details_requested.emit)
-        lay.addWidget(self.details_btn)
-
-        # 「导入整合包」(左)+「一键配置」(右)并排，属于次高频操作。
-        tool_row = QHBoxLayout()
-        tool_row.setSpacing(10)
-        self.import_btn = QPushButton(t("VERSION_HOME_IMPORT_MODPACK"))
-        self.import_btn.setMinimumHeight(44)
-        self.import_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        set_style(self.import_btn, card_btn_style)
-        import_menu = QMenu(self.import_btn)
-        set_style(import_menu, popup_menu_style)
-        import_menu.addAction(t('从本地导入'), self.import_modpack_requested.emit)
-        import_menu.addAction(t('从网盘链接导入（正在努力完善功能）'), self.import_cloud_requested.emit)
-        self.import_btn.setMenu(import_menu)
-        tool_row.addWidget(self.import_btn, 1)
-        self.config_btn = QToolButton()
-        self.config_btn.setText(t("VERSION_HOME_ONE_CLICK").rstrip(" ▾▼"))
-        self.config_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        self.config_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.config_btn.setMinimumHeight(44)
-        self.config_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        set_style(self.config_btn, card_btn_style)
-        cfg_menu = QMenu(self.config_btn)
-        set_style(cfg_menu, popup_menu_style)
-        bridge_item = cfg_menu.addAction(
-            t("VERSION_HOME_ONE_CLICK_BRIDGE"),
-            lambda: self.one_click_config_requested.emit("bridge"))
-        bridge_item.setToolTip(t('下载并安装 bridge-mod(游戏内指令口 / 数据导出),需加载器'))
-        rcon_item = cfg_menu.addAction(
-            t("VERSION_HOME_ONE_CLICK_RCON"),
-            lambda: self.one_click_config_requested.emit("rcon"))
-        rcon_item.setToolTip(t('临时方案:需要 Lan Server Properties,进世界后按 ESC → 对局域网开放'))
-        # 联机 mod(Essential/e4mc):点击时由主窗口判断实例版本是否支持
-        for sslug, sname in [("essential", "Essential(联机 mod)"), ("e4mc", "e4mc(局域网联机 mod)")]:
-            it = cfg_menu.addAction(
-                t(f"一键配置 {sname}", f"One-click {sname}"),
-                lambda _c=False, s=sslug: self.one_click_config_requested.emit(s))
-            it.setToolTip(t('{v0}:按所选实例的版本+加载器判断是否支持,支持才安装').format(v0=(sname)))
-        self.config_btn.setMenu(cfg_menu)
-        self._client_config_menu = cfg_menu
-        tool_row.addWidget(self.config_btn, 1)
-        lay.addLayout(tool_row)
-
-        # 启动游戏大按钮
-        self.launch_btn = QPushButton(t("VERSION_HOME_LAUNCH_GAME"))
-        self.launch_btn.setObjectName("launch_game_button")
-        self.launch_btn.setMinimumHeight(56)
-        self.launch_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        set_style(self.launch_btn, launch_btn_style)
-        self.launch_btn.clicked.connect(self._on_primary_launch)
-        launch_row = QHBoxLayout()
-        launch_row.addWidget(self.launch_btn, 1)
-        self.force_stop_btn = QPushButton('⋯', self.launch_btn)
-        self.force_stop_btn.setObjectName('server_stop_more')
-        self.force_stop_btn.setFixedSize(32, 32)
-        self.force_stop_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.force_stop_btn.setToolTip(t('服务端高级操作'))
-        self.force_stop_btn.setStyleSheet(
-            'QPushButton#server_stop_more { background: transparent; color: white;'
-            ' border: none; border-radius: 8px; padding: 0; font-size: 22px; }'
-            'QPushButton#server_stop_more:hover { background: rgba(255,255,255,35); }'
-            'QPushButton#server_stop_more:pressed { background: rgba(255,255,255,60); }')
-        more_layout = QHBoxLayout(self.launch_btn)
-        more_layout.setContentsMargins(8, 0, 8, 0)
-        more_layout.addStretch()
-        more_layout.addWidget(self.force_stop_btn, 0, Qt.AlignmentFlag.AlignVCenter)
-        force_menu = QMenu(self.force_stop_btn)
-        set_style(force_menu, popup_menu_style)
-        force_menu.addAction(t('强制结束服务端…'), lambda: self.server_center.force_stop())
-        self.force_stop_btn.clicked.connect(lambda: force_menu.popup(
-            self.force_stop_btn.mapToGlobal(self.force_stop_btn.rect().bottomLeft())))
-        self.force_stop_btn.hide()
-        lay.addLayout(launch_row)
-
-        return left
+    def _dialog_parent(self):
+        return self if getattr(self, "isWidgetType", lambda: False)() else getattr(self, "host", self)
 
     # ---- MC 存储路径(游戏目录)下拉 ----
     def _game_dirs(self) -> list:
@@ -918,25 +588,14 @@ class VersionHome(QWidget):
         from paths import GAME_DIR as _cur_game_dir, DEFAULT_GAME_DIR
         s = load_settings()
         cur = (s.get("game_dir") or _cur_game_dir or "").strip()
-        previous = self.game_dir_combo.blockSignals(True)
-        try:
-            self.game_dir_combo.clear()
-            self.game_dir_combo.addItem(t('当前:{v0}').format(v0=(cur or '(默认)')), cur)     # 0 当前
-            for p in self._game_dirs():
-                if p and p != cur:
-                    self.game_dir_combo.addItem(p, p)
-            self.game_dir_combo.insertSeparator(self.game_dir_combo.count())
-            self.game_dir_combo.addItem(t("＋ 添加新路径…"), "__add__")          # 最后一项 = 添加
-            if hasattr(self, 'remove_game_dir_btn'):
-                self.remove_game_dir_btn.setEnabled(
-                    self._game_dir_key(cur) != self._game_dir_key(DEFAULT_GAME_DIR))
-        finally:
-            # Rebuilding selects row 0. Without blocking, currentIndexChanged calls
-            # _set_game_dir(), which rebuilds the combo again until the UI freezes.
-            self.game_dir_combo.blockSignals(previous)
+        rows = [{"label": t('当前:{v0}').format(v0=cur or '(默认)'), "path": cur}]
+        rows.extend({"label": path, "path": path} for path in self._game_dirs() if path != cur)
+        rows.append({"label": t("＋ 添加新路径…"), "path": "__add__"})
+        self.storage_selector.rootObject().setProperty("paths", rows)
+        self.storage_selector.rootObject().setProperty(
+            "removable", self._game_dir_key(cur) != self._game_dir_key(DEFAULT_GAME_DIR))
 
-    def _on_game_dir_changed(self, idx: int):
-        data = self.game_dir_combo.itemData(idx)
+    def _on_game_dir_changed(self, data):
         if data == "__add__":
             self._add_new_game_dir()
             return
@@ -947,9 +606,8 @@ class VersionHome(QWidget):
         """弹目录选择,把新路径加入历史并切换。"""
         import paths
         start = paths.GAME_DIR or paths.DEFAULT_GAME_DIR
-        d = QFileDialog.getExistingDirectory(
-            self, t('选择 MC 存储路径(.minecraft 目录)'), start,
-            QFileDialog.Option.DontUseNativeDialog)
+        d = pick_folder(
+            self._dialog_parent(), t('选择 MC 存储路径(.minecraft 目录)'), start)
         if not d:
             self._fill_game_dir_combo()   # 取消 → 恢复选择
             return
@@ -960,20 +618,39 @@ class VersionHome(QWidget):
         import os
         return os.path.normcase(os.path.abspath(os.path.normpath(path)))
 
-    def _remove_game_dir(self):
+    def _request_remove_game_dir(self):
+        """共享页：在路径栏下方展开内联确认，不弹确认框。"""
+        root = getattr(self, "_root", None)
+        if root is None:
+            self._remove_game_dir()
+            return
+        from settings import load_settings
+        import paths
+        settings = load_settings()
+        current = (settings.get('game_dir') or paths.GAME_DIR).strip()
+        root.setProperty("storageRemovePrompt",
+                         t('从启动器列表移除这个路径？游戏文件和存档会保留。\n{v0}').format(v0=(current)))
+        root.setProperty("storageRemovePending", True)
+
+    def _remove_game_dir(self, confirm: bool = True):
         """只取消登记；磁盘上的实例、存档和配置保持原样。"""
         from settings import load_settings, save_settings
         import paths
+        root = getattr(self, "_root", None)
         s = load_settings()
         current = (s.get('game_dir') or paths.GAME_DIR).strip()
         key = self._game_dir_key(current)
         if key == self._game_dir_key(paths.DEFAULT_GAME_DIR):
+            if root is not None:
+                root.setProperty("storageRemovePending", False)
             return
-        if action_question(
-                self, t('移除存储路径'),
+        if confirm and action_question(
+                self._dialog_parent(), t('移除存储路径'),
                 t('从启动器列表移除这个路径？\n\n{v0}\n\n游戏文件和存档会保留。移除后切换到其他路径。').format(v0=(current)),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                StandardButton.Yes | StandardButton.No,
+                StandardButton.No) != StandardButton.Yes:
+            if root is not None:
+                root.setProperty("storageRemovePending", False)
             return
         history = [p for p in (s.get('game_dirs_history') or [])
                    if isinstance(p, str) and p.strip() and self._game_dir_key(p) != key]
@@ -983,6 +660,8 @@ class VersionHome(QWidget):
         save_settings(s)
         paths.set_game_dir(target)
         self._fill_game_dir_combo()
+        if root is not None:
+            root.setProperty("storageRemovePending", False)
         self.refresh_requested.emit()
 
     def _set_game_dir(self, path: str, remember: bool = True):
@@ -1009,47 +688,22 @@ class VersionHome(QWidget):
         except Exception:
             pass
 
-    def _build_right(self) -> QWidget:
-        """右列:标签页(版本 / 服务端 / 启动器日志)。
-
-        更新日志已挪到「设置 → 系统 → 更新日志」(与「检查更新」相邻);MC 动态
-        不再做(原先就是占位页,没有实际内容)。
-        """
-        right = QWidget()
-        lay = QVBoxLayout(right)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(0)
-
-        self.tabs = QTabWidget()
-        self.tabs.setDocumentMode(True)
-        set_style(self.tabs, tab_style)
-
-        self._version_tab_index = self.tabs.addTab(self._build_version_tab(), t("VERSION_HOME_INSTANCES"))
-        from launcher_app.servers.server_center import ServerCenter
-        self.server_center = ServerCenter(self)
-        self._server_tab_index = self.tabs.addTab(self.server_center, t('服务端(共0个)'))
-        self.server_center.count_changed.connect(
-            lambda count: self.tabs.setTabText(self._server_tab_index, f"服务端(共{count}个)"))
-        self.server_center.selection_changed.connect(self._on_server_selection_changed)
-        self.server_center.details_requested.connect(self.instance_details_requested.emit)
-        self.server_center.running_changed.connect(lambda _: self._update_server_launch_button())
-        # 日志由主窗口状态球详情承载，保留同一个 view 接收实时输出。
-        self.log_view = QPlainTextEdit()
-        self.log_view.setReadOnly(True)
-        # 切回「实例」标签页时自动刷新(不再有刷新按钮)
-        self.tabs.currentChanged.connect(self._on_home_tab_changed)
-
-        lay.addWidget(self.tabs)
-        return right
-
     def set_instance_count(self, n: int):
-        """把右列「实例」标签页文本更新为「实例(共x个)」。"""
-        if hasattr(self, "tabs") and hasattr(self, "_version_tab_index"):
-            self.tabs.setTabText(self._version_tab_index, t(f"实例(共{n}个)", f"Instances ({n})"))
+        self._set_section_label(self._version_tab_index, t("客户端"), n)
+
+    def _set_server_count(self, count):
+        self._set_section_label(self._server_tab_index, t("服务端"), count)
+
+    def _set_section_label(self, index, label, count):
+        title = f"{label} ({count})"
+        if self.tabs.tabText(index) != title:
+            self.tabs.setTabText(index, title)
+            self.storage_selector.rootObject().setProperty(
+                "sections", [self.tabs.tabText(i) for i in range(self.tabs.count())])
 
     def _on_home_tab_changed(self, index: int):
-        from launcher_app.ui.ui_anim import reveal
-        reveal(self.tabs.widget(index))
+        from launcher_app.ui.ui_anim import reveal_content
+        reveal_content(self.tabs.widget(index))
         if index == self._server_tab_index:
             self._set_server_mode(self.server_center.selected())
         else:
@@ -1057,25 +711,90 @@ class VersionHome(QWidget):
         if index == self._version_tab_index:
             self.refresh_requested.emit()
 
-    def _server_manage_menu(self):
-        menu = getattr(self, '_server_config_menu', None)
-        if menu is not None:
-            return menu
-        menu = QMenu(self.config_btn)
-        set_style(menu, popup_menu_style)
-        menu.addAction(t('打开服务端文件夹'), self.server_center.open_folder)
-        menu.addSeparator()
-        menu.addAction(t('手动指定启动 JAR（识别失败时）…'), self.server_center.choose_launch_jar)
-        menu.addAction(t('恢复自动识别启动入口'), self.server_center.use_automatic_launch_entry)
-        menu.addSeparator()
-        menu.addAction(t('补全运行库…'), self.server_center.install_runtime)
-        menu.addAction(t('查看候选审核报告…'), self.server_center.show_candidate_report)
-        menu.addAction(t('启动测试并逐项修复…'), self.server_center.start_repair_test)
-        menu.addAction(t('恢复本次测试停用的 Mod…'), self.server_center.restore_repair_mods)
-        menu.addAction(t('导出可启动运行包（含运行库）…'), self.server_center.export_runtime)
-        menu.addAction(t('刷新服务端列表'), self.server_center.refresh)
-        self._server_config_menu = menu
-        return menu
+    @staticmethod
+    def _client_import_entries():
+        return [
+            {"key": "local", "label": t('从本地导入')},
+            {"key": "cloud", "label": t('从网盘链接导入（正在努力完善功能）')},
+        ]
+
+    @staticmethod
+    def _client_config_entries():
+        entries = [
+            {"key": "bridge", "label": t("VERSION_HOME_ONE_CLICK_BRIDGE"),
+             "hint": t('下载并安装 bridge-mod(游戏内指令口 / 数据导出),需加载器')},
+            {"key": "rcon", "label": t("VERSION_HOME_ONE_CLICK_RCON"),
+             "hint": t('临时方案:需要 Lan Server Properties,进世界后按 ESC → 对局域网开放')},
+        ]
+        # 联机 mod(Essential/e4mc):点击时由主窗口判断实例版本是否支持。
+        for slug, name in (("essential", "Essential(联机 mod)"),
+                           ("e4mc", "e4mc(局域网联机 mod)")):
+            entries.append({
+                "key": slug, "label": t(f"一键配置 {name}", f"One-click {name}"),
+                "hint": t('{v0}:按所选实例的版本+加载器判断是否支持,支持才安装').format(v0=name),
+            })
+        return entries
+
+    def _server_manage_entries(self):
+        return [
+            {"key": "folder", "label": t('打开服务端文件夹')},
+            {"separator": True},
+            {"key": "jar", "label": t('手动指定启动 JAR（识别失败时）…')},
+            {"key": "auto-jar", "label": t('恢复自动识别启动入口')},
+            {"separator": True},
+            {"key": "runtime", "label": t('补全运行库…')},
+            {"key": "report", "label": t('查看候选审核报告…')},
+            {"key": "repair", "label": t('启动测试并逐项修复…')},
+            {"key": "restore-mods", "label": t('恢复本次测试停用的 Mod…')},
+            {"key": "export", "label": t('导出可启动运行包（含运行库）…')},
+            {"key": "refresh", "label": t('刷新服务端列表')},
+        ]
+
+    @staticmethod
+    def _server_import_entries():
+        """「导入服务端」的下拉:严格扫描 / 智能导入。"""
+        return [
+            {"key": "server", "label": t('导入服务端压缩包…')},
+            {"key": "server-smart", "label": t('智能导入(识别作者资料与服务端)…')},
+        ]
+
+    def _on_import_primary(self):
+        # 有菜单时 QML 已负责展开；智能导入模式没有菜单，点击即进入主流程。
+        if not self._server_mode and not self.import_btn.menu_entries():
+            self.import_modpack_requested.emit()
+
+    def _on_import_command(self, command):
+        if not self._server_mode:
+            if command == "local":
+                self.import_modpack_requested.emit()
+            elif command == "cloud":
+                self.import_cloud_requested.emit()
+            return
+        actions = {
+            "folder": self.server_center.open_folder,
+            "jar": self.server_center.choose_launch_jar,
+            "auto-jar": self.server_center.use_automatic_launch_entry,
+            "runtime": self.server_center.install_runtime,
+            "report": self.server_center.show_candidate_report,
+            "repair": self.server_center.start_repair_test,
+            "restore-mods": self.server_center.restore_repair_mods,
+            "export": self.server_center.export_runtime,
+            "refresh": self.server_center.refresh,
+        }
+        action = actions.get(command)
+        if action is not None:
+            action()
+
+    def _on_config_command(self, command):
+        if self._server_mode:
+            if command in ("server", "server-smart"):
+                self._import_server(smart=command == "server-smart")
+        elif command in ("bridge", "rcon", "essential", "e4mc"):
+            self.one_click_config_requested.emit(command)
+
+    def _on_launch_command(self, command):
+        if self._server_mode and command == "force-stop":
+            self.server_center.force_stop()
 
     def _set_server_mode(self, server=None):
         self._server_mode = True
@@ -1085,32 +804,18 @@ class VersionHome(QWidget):
         # 「打开服务端目录」,「查看 Mod」走右侧服务端详情的 Mod 页。
         self.import_btn.setText(t('服务端管理'))
         self.import_btn.setToolTip(t('启动入口 / 运行库 / 审核报告 / 导出'))
-        self.import_btn.setMenu(self._server_manage_menu())
+        self.import_btn.set_menu(self._server_manage_entries())
         self.config_btn.setText(t('导入服务端'))
-        self.config_btn.setMenu(self._import_menu())
+        self.config_btn.set_menu(self._server_import_entries())
         has_server = server is not None
         self.import_btn.setEnabled(has_server)
         self.config_btn.setEnabled(True)
         self.launch_btn.setEnabled(has_server)
         self._update_server_launch_button()
 
-    def _import_menu(self):
-        """「导入服务端」的下拉:严格扫描 / 智能导入。"""
-        menu = getattr(self, '_import_menu_obj', None)
-        if menu is not None:
-            return menu
-        menu = QMenu(self.config_btn)
-        set_style(menu, popup_menu_style)
-        menu.addAction(t('导入服务端压缩包…'), self._import_server)
-        menu.addAction(t('智能导入(识别作者资料与服务端)…'),
-                       lambda: self._import_server(smart=True))
-        self._import_menu_obj = menu
-        return menu
-
     def _import_server(self, smart: bool = False):
         """选择服务端压缩包并交给服务端中心导入。"""
         import os
-        from PySide6.QtWidgets import QFileDialog
         start = ''
         try:
             from paths import GAME_DIR
@@ -1119,8 +824,8 @@ class VersionHome(QWidget):
                 start = candidate
         except Exception:
             pass
-        path, _f = QFileDialog.getOpenFileName(
-            self, t('选择服务端压缩包'), start,
+        path = pick_file(
+            self._dialog_parent(), t('选择服务端压缩包'), start,
             t('压缩包 (*.zip *.tar.gz);;所有文件 (*)'))
         if not path:
             return
@@ -1139,9 +844,9 @@ class VersionHome(QWidget):
         self.import_btn.setToolTip(
             t('智能识别客户端、服务端和作者资料；严格扫描仍然生效。')
             if self._smart_import_enabled else '')
-        self.import_btn.setMenu(None)
+        self.import_btn.set_menu([] if self._smart_import_enabled else self._client_import_entries())
         self.config_btn.setText(t("VERSION_HOME_ONE_CLICK").rstrip(" ▾▼"))
-        self.config_btn.setMenu(self._client_config_menu)
+        self.config_btn.set_menu(self._client_config_entries())
         for button in (self.import_btn, self.config_btn):
             button.setEnabled(True)
         self._update_client_launch_target(self.current_instance())
@@ -1150,7 +855,7 @@ class VersionHome(QWidget):
         """Keep the primary action visibly tied to the selected instance."""
         name = (inst or {}).get("name") or (inst or {}).get("id", "")
         self.launch_btn.setText(t("VERSION_HOME_LAUNCH_GAME"))
-        self.force_stop_btn.hide()
+        self.launch_btn.set_menu([], open_on_click=False, arrow="⋯")
         self.launch_btn.setToolTip(t('将启动：{v0}').format(v0=(name)) if name else t("VERSION_HOME_SELECT_INSTANCE_FIRST"))
         self.launch_btn.setEnabled(inst is not None)
 
@@ -1160,6 +865,7 @@ class VersionHome(QWidget):
             self.import_btn.setText(t('智能导入') if enabled else t("VERSION_HOME_IMPORT_MODPACK"))
             self.import_btn.setToolTip(
                 t('智能识别客户端、服务端和作者资料；严格扫描仍然生效。') if enabled else '')
+            self.import_btn.set_menu([] if enabled else self._client_import_entries())
 
     def _on_server_selection_changed(self, server):
         if self.tabs.currentIndex() == self._server_tab_index:
@@ -1169,7 +875,9 @@ class VersionHome(QWidget):
         if not self._server_mode:
             return
         running = self.server_center.is_running()
-        self.force_stop_btn.setVisible(running)
+        self.launch_btn.set_menu(
+            [{"key": "force-stop", "label": t('强制结束服务端…')}] if running else [],
+            open_on_click=False, arrow="⋯")
         self.launch_btn.setText(t('停止服务端') if running else t('启动服务端'))
         server = self.server_center.selected()
         self.launch_btn.setToolTip(
@@ -1198,61 +906,7 @@ class VersionHome(QWidget):
         if inst is not None:
             self.launch_requested.emit(inst)
 
-    def _build_version_tab(self) -> QWidget:
-        w = QWidget()
-        lay = QVBoxLayout(w)
-        lay.setContentsMargins(12, 12, 12, 12)
-        lay.setSpacing(10)
-
-        # 「我的实例」标题与「刷新」按钮已移除:标签页文本显示实例数,切回本页自动刷新
-
-        # 「MC 存储路径」下拉:切换不同游戏目录/添加新路径(在「实例(共x个)」标签下方)
-        gdir_row = QHBoxLayout(); gdir_row.setSpacing(8)
-        gdir_lbl = QLabel(t("存储路径:"))
-        gdir_lbl.setStyleSheet(f"color: {muted_color()};")
-        self.game_dir_combo = QComboBox()
-        self.game_dir_combo.setObjectName("game_dir_combo")
-        self.game_dir_combo.setMinimumHeight(34)
-        self.game_dir_combo.setToolTip(t("游戏数据(.minecraft)存储目录。选一个或「添加新路径」。"))
-        self._fill_game_dir_combo()
-        self.game_dir_combo.currentIndexChanged.connect(self._on_game_dir_changed)
-        gdir_row.addWidget(gdir_lbl)
-        gdir_row.addWidget(self.game_dir_combo, 1)
-        self.remove_game_dir_btn = QPushButton(t('移除路径…'))
-        self.remove_game_dir_btn.setToolTip(t('移除当前路径的登记，保留游戏文件和存档；默认路径保留。'))
-        self.remove_game_dir_btn.clicked.connect(self._remove_game_dir)
-        set_style(self.remove_game_dir_btn, card_btn_style)
-        gdir_row.addWidget(self.remove_game_dir_btn)
-        self._fill_game_dir_combo()
-        lay.addLayout(gdir_row)
-
-        self.instance_list = InstanceDropList()
-        self.instance_list.ai_pin_provider = self._pin_instance
-        self.instance_list.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)   # 逐像素滚动,触控板更顺
-        set_style(self.instance_list, lambda: list_style() +
-                  f"QListWidget::item:selected:hover {{ background: {current_color('sel_bg')};"
-                  f" border: 1px solid {current_color('accent')}; }}"
-                  f"QListWidget::item:selected {{ border: 1px solid {current_color('accent')}; }}")
-        self.instance_list.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
-        self.instance_list.currentItemChanged.connect(self._on_selection_changed)
-        # 键盘导航:上下方向键已在选择实例;回车(itemActivated)= 启动选中实例(遥控器式)
-        self.instance_list.itemActivated.connect(self._launch_current_via_key)
-        lay.addWidget(self.instance_list, 1)
-        return w
-
-    def _build_changelog_tab(self) -> QWidget:
-        """已废弃:更新日志搬到「设置 → 系统 → 更新日志」(:mod:`changelog_dialog`)。
-
-        保留这个空实现是为了兼容可能仍在调用它的旧代码/插件;新代码请直接用
-        ``changelog_dialog.ChangelogDialog``。
-        """
-        w = QWidget()
-        lay = QVBoxLayout(w)
-        hint = QLabel(t('更新日志已移到「设置 → 系统 → 更新日志」。'))
-        hint.setWordWrap(True)
-        hint.setStyleSheet(f'color:{muted_color()};')
-        lay.addWidget(hint)
-        return w    # ---------- 对外接口 ----------
+    # ---------- 对外接口 ----------
     def refresh_login(self):
         """重新读取设置刷新登录卡片(昵称/头像)。"""
         self.login_card.refresh()
@@ -1263,6 +917,7 @@ class VersionHome(QWidget):
 
     def set_current_instances(self, instances: list):
         """刷新实例数量(由 MainWindow.refresh_instances 调用)→ 更新「实例(共x个)」标签文本。"""
+        self.library_view.sync_selection()
         self.set_instance_count(len(instances))
         self.server_center.refresh()
 
@@ -1277,7 +932,10 @@ class VersionHome(QWidget):
         """Capture the hovered instance, not whichever row is currently selected."""
         import os
         import paths
-        item = self.instance_list.itemAt(self.instance_list.viewport().mapFromGlobal(pos))
+        if hasattr(self, "library_view"):
+            item = self.library_view.item_at_global(pos)
+        else:
+            item = self.instance_list.itemAt(self.instance_list.viewport().mapFromGlobal(pos))
         inst = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
         if not isinstance(inst, dict) or not inst.get("id"):
             return None
@@ -1314,45 +972,29 @@ class VersionHome(QWidget):
     def _focus_version_tab(self):
         """「版本选择」:切到右列「版本」标签并聚焦列表。"""
         self.tabs.setCurrentIndex(0)
-        self.instance_list.setFocus()
+        self.library_view.setFocus()
 
 
-# ===================== Merged from instance_drop_list.py =====================
-import os
-from PySide6.QtCore import Signal, Qt
-from PySide6.QtWidgets import QListWidget
+def __getattr__(name):
+    # Legacy QQuickWidget account wrapper; production pages use the shared QML scene.
+    if name not in ("AccountSurface", "LoginCard"):
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from launcher_app.ui.workspace.quick_surface import QuickSurface
+
+    class AccountSurface(AccountSurfaceController, QuickSurface):
+        """Keep the standalone QuickSurface account wrapper; shared pages use the mixin."""
+
+        changed = Signal()
+        open_settings_requested = Signal()
+        _avatar_ready = Signal(str, bytes)
 
 
-class InstanceDropList(QListWidget):
-    folders_dropped = Signal(list)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setAcceptDrops(True)
-        self.setToolTip(t('可以拖入已有实例文件夹，复制导入并保留原文件'))
-
-    @staticmethod
-    def folders(event):
-        urls = event.mimeData().urls()
-        if not urls or not all(u.isLocalFile() and os.path.isdir(u.toLocalFile()) for u in urls):
-            return []
-        return list(dict.fromkeys(u.toLocalFile() for u in urls))
-
-    def dragEnterEvent(self, event):
-        if self.folders(event):
-            event.setDropAction(Qt.DropAction.CopyAction)
-            event.accept()
-        else:
-            event.ignore()
-
-    def dragMoveEvent(self, event):
-        self.dragEnterEvent(event)
-
-    def dropEvent(self, event):
-        folders = self.folders(event)
-        if folders:
-            event.setDropAction(Qt.DropAction.CopyAction)
-            event.accept()
-            self.folders_dropped.emit(folders)
-        else:
-            event.ignore()
+    class LoginCard(AccountSurface):
+        def __init__(self, parent=None):
+            super().__init__("AccountCard.qml", {"labels": self.account_labels()}, parent)
+            self.setObjectName("loginCard")
+            self.setMinimumSize(160, 182)
+            self.bind_account(self.rootObject())
+    globals()["AccountSurface"] = AccountSurface
+    globals()["LoginCard"] = LoginCard
+    return globals()[name]

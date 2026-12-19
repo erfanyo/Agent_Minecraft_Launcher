@@ -14,18 +14,23 @@ route 段格式 (类型, key):
 """
 import os
 
-from PySide6.QtWidgets import QPushButton, QListWidget, QStackedWidget, QToolButton, QTabWidget, QWidget
+from PySide6.QtCore import QObject
 
 
 def _find_button(root, label: str):
     """在 root 的子孙里找文本/objectName 含 label 的按钮(QPushButton/QToolButton)。"""
     label = (label or "").strip()
-    for cls in (QPushButton, QToolButton):
-        for b in root.findChildren(cls):
-            txt = (b.text() or "").strip()
-            name = (b.objectName() or "").strip()
-            if txt == label or name == label or (label and label in txt):
-                return b
+    for b in root.findChildren(QObject):
+        reader = getattr(b, "text", None)
+        if not callable(reader):
+            continue
+        try:
+            txt = (reader() or "").strip()
+        except TypeError:
+            continue
+        name = (b.objectName() or "").strip()
+        if txt == label or name == label or (label and label in txt):
+            return b
     return None
 
 
@@ -33,7 +38,7 @@ def _find_by_objectname(root, name: str):
     # 先看 root 自身是否就是目标(如 rcswitch 切到的整页)
     if root is not None and (root.objectName() or "") == name:
         return root
-    for w in root.findChildren(QWidget):
+    for w in root.findChildren(QObject):
         if (w.objectName() or "") == name:
             return w
     return None
@@ -58,7 +63,8 @@ def _auto_switch_container(target, top):
     # 对链上每个 QStackedWidget:把包含下一个节点(或其祖先)的页设为当前页
     for i, cur_w in enumerate(chain):
         parent = chain[i + 1] if i + 1 < len(chain) else None
-        if parent is None or not isinstance(parent, QStackedWidget):
+        if parent is None or not all(callable(getattr(parent, name, None))
+                                     for name in ("count", "widget", "currentIndex", "setCurrentIndex")):
             continue
         for j in range(parent.count()):
             page = parent.widget(j)
@@ -109,7 +115,11 @@ def resolve(main_window, route):
         if not isinstance(seg, (list, tuple)) or len(seg) != 2:
             continue
         typ, key = seg[0], seg[1]
-        if typ == "maintab":
+        if typ == "status_ball":
+            cur = main_window.dl_indicator
+        elif typ == "workspace_nav":
+            cur = main_window.main_tabs.navigation
+        elif typ == "maintab":
             tabs = getattr(main_window, "main_tabs", None)
             if tabs is None:
                 return None, None
@@ -125,8 +135,17 @@ def resolve(main_window, route):
                         idx = i
                         break
             if idx < 0:
+                from launcher_app.core.i18n import t
+                if key == t("SETTINGS") and hasattr(main_window, "settings_center"):
+                    main_window.open_settings()
+                    cur = main_window.settings_center
+                    cur.shell.switch_by_label(t("SYSTEM"))
+                    continue
                 return None, None
-            tabs.setCurrentIndex(idx)
+            if hasattr(tabs, "navigate"):
+                tabs.navigate(idx)
+            else:
+                tabs.setCurrentIndex(idx)
             cur = tabs.widget(idx)
         elif typ == "btn":
             cur = _find_button(cur, key)
@@ -141,6 +160,11 @@ def resolve(main_window, route):
             if hasattr(cur, "switch_to"):
                 cur.switch_to(int(key))
             cur = cur.stack.currentWidget() if hasattr(cur, "stack") else cur
+            # Shared-scene centers may return a legacy QWidget page handle.
+            cur = getattr(cur, "widget", cur)
+            controller = getattr(cur, "_controller", None)
+            if controller is not None:
+                cur = controller
         else:
             return None, None
     # 目标控件所在的最顶层窗口(引导遮罩挂它上面)

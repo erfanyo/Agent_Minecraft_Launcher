@@ -93,33 +93,38 @@ def import_folder(source, game_root):
 
 
 def start_import(window, folders):
-    from PySide6.QtWidgets import QMessageBox
+    from launcher_app.ui.dialog_buttons import StandardButton
     from launcher_app.core.background_tasks import BackgroundTask
     import paths
     if getattr(window, '_folder_import_task', None) and window._folder_import_task.is_running:
         task_notice(window, '导入实例', '已有文件夹正在导入，请稍等。')
         return
-    if task_question(window, '导入已有实例',
-            '将复制以下实例，保留原文件夹，不覆盖同名实例。请先退出源游戏。\n共享资源也可能占用较多空间。\n' + '\n'.join(folders),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.Yes) != QMessageBox.StandardButton.Yes:
+    prompt = ('将复制以下实例，保留原文件夹，不覆盖同名实例。请先退出源游戏。\n共享资源也可能占用较多空间。\n' + '\n'.join(folders))
+    def proceed():
+        root = paths.GAME_DIR
+        def work(task):
+            results = []
+            for folder in folders:
+                task.report_status('正在导入：' + os.path.basename(folder))
+                try:
+                    results.append('已导入：' + import_folder(folder, root))
+                except Exception as exc:
+                    results.append(os.path.basename(folder) + '：' + str(exc))
+            return '\n'.join(results)
+        task = BackgroundTask(work, window)
+        window._folder_import_task = task
+        task.status.connect(window.statusBar().showMessage)
+        def done(result):
+            window.refresh_instances()
+            task_notice(window, '导入结果', result)
+        task.succeeded.connect(done)
+        task.failed.connect(lambda error: task_warning(window, '导入失败', error))
+        task.start()
+    show_inline = getattr(window, "_prompt_system_confirm", None)
+    if callable(show_inline) and show_inline(prompt, proceed, confirm_label='导入实例'):
         return
-    root = paths.GAME_DIR
-    def work(task):
-        results = []
-        for folder in folders:
-            task.report_status('正在导入：' + os.path.basename(folder))
-            try:
-                results.append('已导入：' + import_folder(folder, root))
-            except Exception as exc:
-                results.append(os.path.basename(folder) + '：' + str(exc))
-        return '\n'.join(results)
-    task = BackgroundTask(work, window)
-    window._folder_import_task = task
-    task.status.connect(window.statusBar().showMessage)
-    def done(result):
-        window.refresh_instances()
-        task_notice(window, '导入结果', result)
-    task.succeeded.connect(done)
-    task.failed.connect(lambda error: task_warning(window, '导入失败', error))
-    task.start()
+    if task_question(window, '导入已有实例', prompt,
+            StandardButton.Yes | StandardButton.No,
+            StandardButton.Yes) != StandardButton.Yes:
+        return
+    proceed()

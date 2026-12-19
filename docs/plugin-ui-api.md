@@ -1,19 +1,27 @@
 # 插件界面扩展
 
-新增接口向后兼容 API 1。需要更新一次启动器才能使用；插件可通过
-`hasattr(api, 'register_center_page')` / `hasattr(api, 'open_web_window')` 检测支持。
+2.0 插件的总规范（元数据、API 版本、QML-only 要求、信任与迁移）见 [`plugin-spec-2.0.md`](plugin-spec-2.0.md)。本文保留 QML 页面与独立网页窗口的详细说明。
+
+设置、主导航、实例详情和联机中心的外部插件页面均通过 `api.qml_page(source, setup)` 声明。旧插件需将返回 QWidget 的工厂改为 QML 页面。启动器首次构建页面时调用可选的 `setup(root)`。实例分区收到 `setup(root, ctx)`，可以使用当前实例目录和操作接口。
 
 ## 中心侧栏页面
 
 ```python
-api.register_center_page('online', 'my_page', '我的联机工具', build_page)
+def register(api):
+    source = '''import QtQuick
+import QtQuick.Controls.Basic
+Pane {
+    id: page
+    property string greeting
+    Label { text: page.greeting }
+}'''
+    def setup(root):
+        root.setProperty("greeting", "联机工具已就绪")
+
+    api.register_center_page("online", "my_page", "我的联机工具", api.qml_page(source, setup))
 ```
 
-目前 center 支持 `online`（联机中心）。`build_page()` 在首次进入时于 GUI
-线程调用，返回 QWidget。启动器提供滚动容器。只有已启用且成功注册的插件应提供
-页面；新增注册在重启后生效。同一插件的 page_id 不可重复，插件页面标题不能重复。
-已有 `register_main_tab` 用于主导航；`register_settings_page` 用于设置页。
-EasyTier 现在通过公开接口注册，不再由联机中心硬编码构建其设置页。
+QML 根对象须为 Item 或其子类型。联机中心使用 `online`。同一插件的页面 ID 和同一中心内的页面标题须唯一。启用插件后重启启动器即可加载。
 
 ## 独立网页窗口
 

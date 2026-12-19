@@ -7,7 +7,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QListWidget, QListWidgetItem
-from launcher_app.ui.resource_center import ResourceBrowser
+from tests.unit.legacy_resource_browser import ResourceBrowser
 
 
 class BrowserHarness:
@@ -16,7 +16,8 @@ class BrowserHarness:
     _end_icon = ResourceBrowser._end_icon
 
     def __init__(self, source='curseforge'):
-        self.result_list = QListWidget()
+        from launcher_app.ui.resource_results import ResourceResults
+        self.result_list = ResourceResults()
         self._icon_queue = collections.deque()
         self._icon_loaded = {}
         self._icon_active = 0
@@ -25,8 +26,7 @@ class BrowserHarness:
         self.visible = list(range(8))
         self.jobs = []
         for i in range(12):
-            item = QListWidgetItem(str(i), self.result_list)
-            item.setData(Qt.ItemDataRole.UserRole, {
+            self.result_list.append(str(i), {
                 'slug': str(i), 'icon_url': f'https://example.com/{i}', 'source': source})
 
     def _visible_rows(self):

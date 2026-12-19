@@ -1,8 +1,6 @@
 """Dismissible information only; security confirmations are never suppressible."""
+from launcher_app.ui.confirmation import modal_choice
 from launcher_app.core.i18n import t
-from PySide6.QtWidgets import QMessageBox
-
-
 def antivirus_notice(parent, result):
     if not result or result.get('status') in ('no_detection_reported', 'attention_required'):
         return
@@ -11,17 +9,19 @@ def antivirus_notice(parent, result):
     hidden = settings.get('dismissed_notices', [])
     if 'antivirus_unavailable' in hidden:
         return
-    from launcher_app.ui.ui_switch import ToggleSwitch, setting_switch_row
-    dialog = QMessageBox(parent)
-    dialog.setWindowTitle(t('原包尚未完成杀毒检查'))
-    dialog.setText(result.get('message', '无法自动完成杀毒检查。'))
-    dialog.setInformativeText(t('可打开原包位置，用火绒等本机杀软手动扫描。不再提示只隐藏此类说明，扫描状态与威胁告警仍会显示。\n可在设置 → 系统 → 启动器维护恢复全部提示。'))
-    skip = ToggleSwitch(False)
-    dialog.layout().addWidget(setting_switch_row(t('以后不再弹出此类说明'), skip),
-                              dialog.layout().rowCount(), 0, 1, dialog.layout().columnCount())
-    dialog.exec()
-    if skip.isChecked():
+    message = (result.get('message', '无法自动完成杀毒检查。') + "\n\n" +
+        t('可打开原包位置，用火绒等本机杀软手动扫描。不再提示只隐藏此类说明，扫描状态与威胁告警仍会显示。'))
+    def hide_future():
         update_setting('dismissed_notices', list(dict.fromkeys([*hidden, 'antivirus_unavailable'])))
+    show_inline = getattr(parent, "_prompt_system_confirm", None)
+    if callable(show_inline) and show_inline(
+            message, lambda: None, confirm_label=t("关闭"),
+            option_text=t('以后不再弹出此类说明'), on_option=hide_future, single_action=True):
+        return
+    index, skip = modal_choice(parent, t('原包尚未完成杀毒检查'), message,
+        [t("关闭")], option=t('以后不再弹出此类说明'))
+    if index == 0 and skip:
+        hide_future()
 
 
 def reset_optional_notices():

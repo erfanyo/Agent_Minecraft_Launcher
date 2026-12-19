@@ -12,23 +12,13 @@
   1. 崩溃自动重启 —— 游戏异常退出后询问是否一键重启(带防循环)
   2. 世界备份   —— 本次游玩修改了本地世界后，按全局设置提醒或自动备份
 """
+from launcher_app.ui.confirmation import modal_choice, modal_question
+from launcher_app.ui.ui_notifications import inline_warning
 from launcher_app.core.i18n import t
 import os
 
-from launcher_app.ui.ui_style import muted_color, current_color
-from launcher_app.ui.ui_switch import ToggleSwitch
-from PySide6.QtWidgets import (
-    QDialog,
-    QCheckBox,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QMessageBox,
-    QPushButton,
-    QScrollArea,
-    QVBoxLayout,
-    QWidget,
-)
+from launcher_app.ui.workspace.quick_dialog import QuickDialog
+from launcher_app.ui.dialog_buttons import StandardButton
 
 
 class Skill:
@@ -84,11 +74,17 @@ class AutoRestart(Skill):
         if self._crash_count >= 2:
             return   # 连续崩溃:不再自动询问,交给用户手动处理
         if not self.manager.main.game_process or self.manager.main.game_process.poll() is not None:
-            ret = QMessageBox.question(
-                self.manager.main, t('游戏异常退出'),
-                t('游戏异常退出(退出码 {v0})。\n要自动重启吗?').format(v0=(exit_code)), QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes)
-            if ret == QMessageBox.StandardButton.Yes:
-                self.manager.main.launch_selected()   # 重新启动当前实例
+            prompt = t('游戏异常退出(退出码 {v0})。\n要自动重启吗?').format(v0=(exit_code))
+            main = self.manager.main
+            show_inline = getattr(main, "_prompt_system_confirm", None)
+            if callable(show_inline) and show_inline(prompt, main.launch_selected,
+                                                       confirm_label=t('重启')):
+                return
+            ret = modal_question(
+                main, t('游戏异常退出'), prompt,
+                StandardButton.Yes | StandardButton.No, StandardButton.Yes)
+            if ret == StandardButton.Yes:
+                main.launch_selected()   # 重新启动当前实例
 
 
 class BackupReminder(Skill):
@@ -135,35 +131,38 @@ class BackupReminder(Skill):
         saves_dir = os.path.join(inst_dir, "saves")
         if not os.path.isdir(saves_dir) or self._snapshot(saves_dir) == baseline:
             return
-        from launcher_app.core.backup import backup_instance
         from settings import load_settings, update_setting
-        import paths
         settings = load_settings()
-        if settings.get("backup_auto_on_exit", False):
-            should_backup = True
-        elif settings.get("backup_remind_on_exit", True):
-            dialog = QMessageBox(main)
-            dialog.setWindowTitle(t('给世界留个存档点'))
-            dialog.setText(t('本次游玩的本地世界有变化。你也不希望坏档时没有存档点吧？'))
-            dialog.setInformativeText(t('现在备份这个实例的世界吗？'))
-            dialog.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
-            dialog.setDefaultButton(QMessageBox.StandardButton.Yes)
-            dialog.button(QMessageBox.StandardButton.Yes).setText(t('现在备份'))
-            dialog.button(QMessageBox.StandardButton.No).setText(t('这次不用'))
-            skip = QCheckBox(t('以后不再提醒（可在设置 → 备份中恢复）'), dialog)
-            dialog.setCheckBox(skip)
-            should_backup = dialog.exec() == QMessageBox.StandardButton.Yes
-            if skip.isChecked():
-                update_setting("backup_remind_on_exit", False)
-                main.settings["backup_remind_on_exit"] = False
-        else:
-            return
-        if should_backup:
+        def backup_now():
+            from launcher_app.core.backup import backup_instance
+            import paths
             try:
                 out = backup_instance(inst_id, paths.GAME_DIR, instance_dir=inst_dir)
                 main.statusBar().showMessage(f"已备份到：{out}")
             except Exception as error:
-                QMessageBox.warning(main, t('备份失败'), str(error))
+                inline_warning(main, t('备份失败'), str(error))
+        if settings.get("backup_auto_on_exit", False):
+            backup_now()
+            return
+        if not settings.get("backup_remind_on_exit", True):
+            return
+        def disable_reminder():
+            update_setting("backup_remind_on_exit", False)
+            main.settings["backup_remind_on_exit"] = False
+        prompt = (t('本次游玩的本地世界有变化。你也不希望坏档时没有存档点吧？') + "\n" +
+                  t('现在备份这个实例的世界吗？'))
+        option_text = t('以后不再提醒（可在设置 → 备份中恢复）')
+        show_inline = getattr(main, "_prompt_system_confirm", None)
+        if callable(show_inline) and show_inline(
+                prompt, backup_now, confirm_label=t('现在备份'), cancel_label=t('这次不用'),
+                option_text=option_text, on_option=disable_reminder):
+            return
+        index, skip = modal_choice(main, t('给世界留个存档点'), prompt,
+            [t('现在备份'), t('这次不用')], option=option_text)
+        if skip and index >= 0:
+            disable_reminder()
+        if index == 0:
+            backup_now()
 
 class CommandGuide(Skill):
     """指令指南:按游戏版本生成正确的原版指令(重点: NBT/组件写法)"""
@@ -589,79 +588,93 @@ class SkillManager:
                     pass
 
 
-# ================= 管理对话框 =================
+# ================= 原生管理页面 =================
 
-class SkillManagerDialog(QDialog):
-    """技能与可选功能管理：内置与自定义分组，开关即时保存。"""
+def skill_panel_labels() -> dict:
+    return {
+        "skills": t("技能"), "mcp": "MCP",
+        "hint": t("这里既有游戏运行辅助，也有实验性的可选工作流。\n开关立即生效；涉及写入时仍会单独预览和确认。"),
+        "empty": t("暂无。插件注册的自定义 Skill 会在下次启动后显示。"),
+        "mcpHint": t("让 AMCL 的 AI 调用外部 MCP 工具。HTTP 填服务地址；stdio 填本机命令。保存后会在下次 AI 请求时连接。"),
+        "securityHint": t("只添加你信任的服务；工具描述和返回内容属于不可信资料，写操作仍按权限与确认规则执行。"),
+        "emptyMcp": t("尚未配置外部 MCP 服务。可以添加 HTTP 服务或本机 stdio 命令。"),
+        "name": t("服务名称"), "address": "http://127.0.0.1:8766/mcp",
+        "command": "uvx mc-wiki-mcp", "add": t("+ 添加 MCP"),
+        "remove": t("删除"), "save": t("保存 MCP"),
+        "saved": t("已保存；下次 AI 请求时连接。"),
+        "unsaved": t("有尚未保存的 MCP 修改。"),
+        "close": t("关闭"),
+    }
+
+
+def skill_panel_properties(manager: SkillManager) -> dict:
+    from settings import load_settings
+    from launcher_app.browser.mcp_config import mcp_client_rows
+
+    infos = manager.list()
+    groups = []
+    for source, title in (("builtin", "内置 Skill"), ("custom", "用户自定义 Skill")):
+        items = [info for info in infos if info["source"] == source]
+        groups.append({"title": f"{t(title)} ({len(items)})", "items": items})
+    clients = load_settings().get("mcp_clients", manager.settings.get("mcp_clients", []))
+    return {"groups": groups, "mcpClients": mcp_client_rows(clients),
+            "labels": skill_panel_labels()}
+
+
+from PySide6.QtCore import QObject, Signal
+
+
+class SkillPanelController(QObject):
+    """Shared state and validation for embedded and transient native skill pages."""
+
+    changed = Signal()
+
+    def __init__(self, manager: SkillManager, content, parent=None):
+        super().__init__(parent)
+        self.manager = manager
+        self.content = content
+        self.content.toggle.connect(self.set_enabled)
+        self.content.saveClients.connect(self.save_clients)
+        self.refresh()
+
+    def refresh(self):
+        for key, value in skill_panel_properties(self.manager).items():
+            self.content.setProperty(key, value)
+        self.content.setProperty("clientsDirty", False)
+        self.content.setProperty("clientStatus", "")
+
+    def set_enabled(self, skill_id: str, enabled: bool):
+        self.manager.set_enabled(skill_id, enabled)
+        self.changed.emit()
+
+    def save_clients(self, rows):
+        from settings import update_setting
+        from launcher_app.browser.mcp_config import mcp_client_rows, parse_mcp_client_rows
+        try:
+            clients = parse_mcp_client_rows(rows)
+        except ValueError as error:
+            self.content.setProperty("clientStatus", str(error))
+            return False
+        update_setting("mcp_clients", clients)
+        self.manager.settings["mcp_clients"] = clients
+        # Rebuild delegates after validation so normalized names and targets cannot
+        # leave the visible rows stale when a QML array was edited in place.
+        self.content.setProperty("mcpClients", [])
+        self.content.setProperty("mcpClients", mcp_client_rows(clients))
+        self.content.setProperty("clientsDirty", False)
+        self.content.setProperty("clientStatus", t("已保存；下次 AI 请求时连接。"))
+        self.changed.emit()
+        return True
+
+
+class SkillManagerDialog(QuickDialog):
+    """Transient entry retained for settings outside the AI workspace."""
 
     def __init__(self, manager: SkillManager, parent=None):
-        super().__init__(parent)
-        self.mgr = manager
-        self.setWindowTitle(t('技能与可选功能'))
-        self.setMinimumSize(520, 420)
+        self.manager = manager
+        super().__init__(parent, "AiSkills.qml", t("技能与 MCP"), (640, 540),
+                         skill_panel_properties(manager))
+        self.controller = SkillPanelController(manager, self.content, self)
 
-        hint = QLabel(t('这里既有游戏运行辅助，也有实验性的可选工作流。\n开关立即生效；涉及写入时仍会单独预览和确认。'))
-        hint.setWordWrap(True)
-        hint.setStyleSheet(f"color: {muted_color()};")
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        content = QWidget()
-        content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(2, 2, 8, 2)
-        content_layout.setSpacing(8)
-        infos = self.mgr.list()
-        self._add_section(content_layout, "内置 Skill",
-                          [i for i in infos if i["source"] == "builtin"])
-        self._add_section(content_layout, "用户自定义 Skill",
-                          [i for i in infos if i["source"] == "custom"])
-        content_layout.addStretch()
-        scroll.setWidget(content)
-
-        close_btn = QPushButton(t('关闭'))
-        close_btn.clicked.connect(self.accept)
-        row = QHBoxLayout()
-        row.addStretch()
-        row.addWidget(close_btn)
-
-        layout = QVBoxLayout(self)
-        layout.addWidget(scroll, 1)
-        layout.addWidget(hint)
-        layout.addLayout(row)
-
-    def _add_section(self, layout: QVBoxLayout, title: str, infos: list):
-        heading = QLabel(f"{title} ({len(infos)})")
-        heading.setStyleSheet("font-weight: bold; font-size: 14px;")
-        layout.addWidget(heading)
-        if not infos:
-            empty = QLabel(t('暂无。插件注册的自定义 Skill 会在下次启动后显示。'))
-            empty.setWordWrap(True)
-            empty.setStyleSheet(f"color: {muted_color()};")
-            layout.addWidget(empty)
-            return
-        for info in infos:
-            card = QFrame()
-            card.setObjectName("skillCard")
-            card.setStyleSheet(
-                f"QFrame#skillCard {{ border: 1px solid {current_color('panel_border')};"
-                " border-radius: 6px; }}")
-            card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(10, 8, 10, 8)
-            card_layout.setSpacing(4)
-            title_row = QHBoxLayout()
-            name = QLabel(info["name"])
-            name.setStyleSheet("font-weight: bold;")
-            title_row.addWidget(name, 1)
-            switch = ToggleSwitch(info["enabled"])
-            switch.setToolTip(t('启用或停用此 Skill'))
-            switch.setAccessibleName(t('{v0}开关').format(v0=(info['name'])))
-            switch.toggled.connect(
-                lambda enabled, sid=info["id"]: self.mgr.set_enabled(sid, enabled))
-            title_row.addWidget(switch)
-            card_layout.addLayout(title_row)
-            detail = QLabel(f"{info['category']} · {info['description']}")
-            detail.setWordWrap(True)
-            detail.setStyleSheet(f"color: {muted_color()};")
-            card_layout.addWidget(detail)
-            layout.addWidget(card)
+    def save_clients(self, rows):
+        return self.controller.save_clients(rows)

@@ -13,8 +13,8 @@ WATCH_MODS = ("touhou_little_maid", "touhoulittlemaid", "tlm")
 
 def register(api):
     def build(ctx):
-        from launcher_app.ui.pack_folder_ui import PackFolderPanel
-        return PackFolderPanel(
+        from launcher_app.ui.pack_folder_ui import pack_folder_scene
+        return pack_folder_scene(
             os.path.join(ctx.instance_dir, 'tlm_custom_pack'),
             title='车万女仆模型包',
             unit='套',

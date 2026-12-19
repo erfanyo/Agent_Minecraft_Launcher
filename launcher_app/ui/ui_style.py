@@ -12,6 +12,9 @@
 新增配色方案:读设置 → `load_theme_from_settings(settings)`(预留设置键 ui_custom_colors)。
 """
 from __future__ import annotations
+from pathlib import Path
+
+_RESOURCE_ARROW = (Path(__file__).resolve().parents[2] / "icons" / "chevron-down.svg").as_posix()
 from launcher_app.ui.ui_tokens import (   # 设计 token 单一数据源:颜色/非颜色 token 全部从 ui_tokens 取
     COLOR_SLOTS, COLOR_TOKENS,
     is_dark_mode, current_token, set_theme_mode, theme_mode,
@@ -22,6 +25,21 @@ from launcher_app.ui.ui_tokens import (   # 设计 token 单一数据源:颜色/
 # ---------------- 兼容层:保留既有公开 API ----------------
 # COLOR_SLOTS / set_custom_colors / clear_custom_colors / get_custom_colors / is_dark_mode
 # 均从 ui_tokens 重导出,名字与行为不变(第三方 import 不破)。
+
+
+def qt_color(value: str):
+    """QSS accepts rgba(...), but QColor(string) does not; convert it explicitly."""
+    from PySide6.QtGui import QColor
+    if value.startswith("rgba(") and value.endswith(")"):
+        try:
+            parts = [part.strip() for part in value[5:-1].split(",")]
+            if len(parts) == 4:
+                red, green, blue = (int(part) for part in parts[:3])
+                alpha = float(parts[3])
+                return QColor(red, green, blue, round(255 * alpha) if alpha <= 1 else round(alpha))
+        except (TypeError, ValueError):
+            pass
+    return QColor(value)
 
 
 def current_color(name: str) -> str:
@@ -76,18 +94,12 @@ def refresh_theme() -> None:
     for _w, fn, args in list(_REFRESH_WIDGETS.values()):
         try:
             _w.setStyleSheet(fn(*args))
-            effect = _w.graphicsEffect()
-            from PySide6.QtGui import QColor
-            from PySide6.QtWidgets import QGraphicsDropShadowEffect
-            if isinstance(effect, QGraphicsDropShadowEffect):
-                effect.setColor(QColor(20, 35, 65,
-                                       30 if not is_dark_mode() else 45))
         except Exception:
             pass
     # 也把全局调色板改成最新配色(未登记/用默认色的对话框、菜单、下拉等跟随)
     try:
-        from PySide6.QtWidgets import QApplication
-        app = QApplication.instance()
+        from PySide6.QtGui import QGuiApplication
+        app = QGuiApplication.instance()
         if app is not None:
             apply_global_dark_palette(app)
     except Exception:
@@ -186,9 +198,8 @@ def _blend_bg(bg: str) -> str:
     except Exception:
         a = 1.0
         r = g = b = 128
-    # 基础窗口色(当前模式)
-    base = "#f5f6f9" if not is_dark_mode() else "#23272f"
-    br, bgc, bb = hex_to_rgb(base)
+    # 基础窗口色(当前模式);跟默认 bg1 一起换色,避免可读性预估偏离实际背景。
+    br, bgc, bb = hex_to_rgb(current_color("bg1"))
     nr = int(r * a + br * (1 - a)); ng = int(g * a + bgc * (1 - a)); nb = int(b * a + bb * (1 - a))
     return f"#{nr:02x}{ng:02x}{nb:02x}"
 
@@ -335,37 +346,28 @@ def popup_menu_style() -> str:
     )
 
 
-def apply_card_shadow(widget) -> None:
-    """A restrained card shadow on light surfaces, without shadowing text."""
-    from PySide6.QtGui import QColor
-    from PySide6.QtWidgets import QGraphicsDropShadowEffect
-    effect = QGraphicsDropShadowEffect(widget)
-    effect.setBlurRadius(14)
-    effect.setOffset(0, 3)
-    effect.setColor(QColor(20, 35, 65, 30 if not is_dark_mode() else 45))
-    widget.setGraphicsEffect(effect)
-
-
-def card_btn_style() -> str:
+def card_btn_style(padding: str = "8px 12px") -> str:
     """卡片感按钮(启动器设置/管理/刷新/实例卡片等):圆角 + 悬停蓝框。"""
     bg = current_color("btn_bg")
     border = current_color("btn_border")
     text = text_color()
     pressed = current_color("btn_bg_pressed")
-    focus = current_color("focus")
+    focus = current_color("accent")
     return (
         f"QPushButton {{ background: {bg}; color: {text}; border: 1px solid {border};"
-        f" border-radius: 9px; padding: 8px 12px; }}"
+        f" border-radius: 9px; padding: {padding}; }}"
         f"QPushButton:hover {{ border-color: {current_color('accent')}; }}"
         f"QPushButton:pressed {{ background: {pressed}; }}"
-        f"QPushButton:focus {{ border: 2px solid {focus}; }}"
+        f"QPushButton:checked {{ background: {current_color('sel_bg')}; border-color: {focus}; }}"
+        f"QPushButton:focus {{ border-color: {focus}; }}"
+        f"QPushButton:disabled {{ background: {current_color('btn_disabled_bg')};"
+        f" color: {current_color('btn_disabled_text')}; border-color: {current_color('border_soft')}; }}"
     )
 
 
 def resource_control_style(primary=False) -> str:
     """Shared geometry and states for resource filters and action controls."""
-    from pathlib import Path
-    arrow = (Path(__file__).resolve().parents[2] / 'icons' / 'chevron-down.svg').as_posix()
+    arrow = _RESOURCE_ARROW
     controls = 'QPushButton, QToolButton, QComboBox, QLineEdit'
     background = current_color('accent_bg') if primary else current_color('btn_bg')
     foreground = '#ffffff' if primary else text_color()
@@ -529,7 +531,7 @@ def apply_global_dark_palette(app) -> None:
     from PySide6.QtGui import QColor, QPalette
     p = QPalette()
     bg = QColor(current_color('bg1'))
-    base = QColor(current_color('bg0'))
+    base = qt_color(current_color('bg0'))
     text = QColor(text_color())
     muted = QColor(muted_color())
     p.setColor(QPalette.ColorRole.Window, bg)
@@ -601,131 +603,3 @@ def dialog_dark_style() -> str:
         f"QTextEdit:focus, QPlainTextEdit:focus {{ border-color: {focus}; }}"
         f"QToolTip {{ background: {bg}; color: {text}; border: 1px solid {border}; }}"
     )
-
-
-# ===================== Merged from ui_switch.py =====================
-"""Shared theme-aware switch and setting row for persistent on/off options."""
-
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QVBoxLayout, QWidget
-
-from launcher_app.ui.ui_style import accent_color, current_color, muted_color, panel_style, set_style, text_color
-
-
-class ToggleSwitch(QAbstractButton):
-    def __init__(self, checked=False, parent=None):
-        super().__init__(parent)
-        self.setCheckable(True)
-        self.setChecked(bool(checked))
-        self.setFixedSize(46, 24)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-
-    def paintEvent(self, _event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        track = QColor(accent_color() if self.isChecked() else current_color('btn_disabled_bg'))
-        if not self.isEnabled():
-            track.setAlpha(110)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(track)
-        painter.drawRoundedRect(0, 0, 46, 24, 12, 12)
-        painter.setBrush(QColor('#ffffff'))
-        painter.drawEllipse(25 if self.isChecked() else 5, 4, 16, 16)
-        if self.hasFocus():
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(QColor(current_color('focus')), 2))
-            painter.drawRoundedRect(1, 1, 44, 22, 11, 11)
-        painter.end()
-
-
-def setting_switch_row(label: str, switch: ToggleSwitch, description: str = '') -> QWidget:
-    """Use the same card rhythm as plugin switches, with the control on the right."""
-    row = QWidget()
-    row.setObjectName('settingSwitchRow')
-    row.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-    set_style(row, lambda: f'QWidget#settingSwitchRow {{ {panel_style()} }}')
-    switch.setAccessibleName(label)
-    content = QHBoxLayout(row)
-    content.setContentsMargins(12, 8, 12, 8)
-    content.setSpacing(10)
-    labels = QVBoxLayout()
-    labels.setSpacing(2)
-    title = QLabel(label)
-    title.setWordWrap(True)
-    title.setBuddy(switch)
-    set_style(title, lambda: f'font-weight: 600; color: {text_color()};')
-    labels.addWidget(title)
-    if description:
-        detail = QLabel(description)
-        detail.setWordWrap(True)
-        set_style(detail, lambda: f'color: {muted_color()}; font-size: 11px;')
-        labels.addWidget(detail)
-    content.addLayout(labels, 1)
-    content.addWidget(switch, 0, Qt.AlignmentFlag.AlignVCenter)
-    return row
-
-
-# ===================== Merged from ui_switch.py =====================
-"""Shared theme-aware switch and setting row for persistent on/off options."""
-
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QVBoxLayout, QWidget
-
-from launcher_app.ui.ui_style import accent_color, current_color, muted_color, panel_style, set_style, text_color
-
-
-class ToggleSwitch(QAbstractButton):
-    def __init__(self, checked=False, parent=None):
-        super().__init__(parent)
-        self.setCheckable(True)
-        self.setChecked(bool(checked))
-        self.setFixedSize(46, 24)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-
-    def paintEvent(self, _event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        track = QColor(accent_color() if self.isChecked() else current_color('btn_disabled_bg'))
-        if not self.isEnabled():
-            track.setAlpha(110)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(track)
-        painter.drawRoundedRect(0, 0, 46, 24, 12, 12)
-        painter.setBrush(QColor('#ffffff'))
-        painter.drawEllipse(25 if self.isChecked() else 5, 4, 16, 16)
-        if self.hasFocus():
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(QColor(current_color('focus')), 2))
-            painter.drawRoundedRect(1, 1, 44, 22, 11, 11)
-        painter.end()
-
-
-def setting_switch_row(label: str, switch: ToggleSwitch, description: str = '') -> QWidget:
-    """Use the same card rhythm as plugin switches, with the control on the right."""
-    row = QWidget()
-    row.setObjectName('settingSwitchRow')
-    row.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-    set_style(row, lambda: f'QWidget#settingSwitchRow {{ {panel_style()} }}')
-    switch.setAccessibleName(label)
-    content = QHBoxLayout(row)
-    content.setContentsMargins(12, 8, 12, 8)
-    content.setSpacing(10)
-    labels = QVBoxLayout()
-    labels.setSpacing(2)
-    title = QLabel(label)
-    title.setWordWrap(True)
-    title.setBuddy(switch)
-    set_style(title, lambda: f'font-weight: 600; color: {text_color()};')
-    labels.addWidget(title)
-    if description:
-        detail = QLabel(description)
-        detail.setWordWrap(True)
-        set_style(detail, lambda: f'color: {muted_color()}; font-size: 11px;')
-        labels.addWidget(detail)
-    content.addLayout(labels, 1)
-    content.addWidget(switch, 0, Qt.AlignmentFlag.AlignVCenter)
-    return row

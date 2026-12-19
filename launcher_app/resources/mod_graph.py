@@ -1,19 +1,14 @@
 # -*- coding: utf-8 -*-
 """
-Mod 依赖网络渲染(简单版):QGraphicsView/QGraphicsScene 画节点(mid)+ 边(依赖),
-带简单的力导向布局 + 拖拽平移 + 滚轮缩放。无第三方依赖。
+Mod 依赖网络：Qt Quick Canvas 绘制节点和边，保留力导向布局、拖拽平移与滚轮缩放。
 
-数据来自 mod_deps.build_graph()(离线解析 jar 元数据)。这版先画"能看懂的网",
-后续想更华丽(曲线边/图标/筛选/图片节点)可在此类上增强,数据层不变。
+数据来自 mod_deps.build_graph()（离线解析 jar 元数据），图页既可嵌入任务场景，
+也可作为非模态独立窗口使用；布局与筛选逻辑不依赖具体宿主。
 """
 import math
 
-from PySide6.QtCore import QRectF, Qt, QPointF, QTimer
-from PySide6.QtGui import QColor, QPainter, QPen, QBrush, QFont, QFontMetricsF, QPolygonF, QPainterPath
-from PySide6.QtWidgets import (
-    QDialog, QGraphicsView, QGraphicsScene, QGraphicsItem, QLabel, QVBoxLayout, QHBoxLayout,
-    QCheckBox, QLineEdit, QPushButton,
-)
+from PySide6.QtCore import QObject, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetricsF
 
 import launcher_app.resources.mod_deps as md
 
@@ -192,324 +187,165 @@ def _force_layout(nodes: list, edges: list, width: float, height: float,
     return {nid: (pos[nid][0], pos[nid][1]) for nid in nodes}
 
 
-class _NodeItem(QGraphicsItem):
-    def __init__(self, node: md.ModNode, x: float, y: float, font: QFont):
+class ModDependencyGraphDialog(QObject):
+    """Quick graph controller embedded in Mod resources or a standalone window."""
+    def __init__(self, inst_id, graph, parent=None, resources=None):
         super().__init__()
-        self.node = node
-        self._font = font
-        fm = QFontMetricsF(font)
-        self._lines = _node_label_lines(node.name, font)
-        self._w, self._h = _node_size(node, font)
-        self.setPos(x - self._w / 2, y - self._h / 2)
-        self.setAcceptedMouseButtons(Qt.MouseButton.LeftButton)
-        absent = "(缺少必需前置)" if node.missing else "(可选，未安装)"
-        self.setToolTip(f"{node.name}  ({node.mod_id})\n"
-                        f"文件:{node.file or absent}\n"
-                        f"加载器:{node.loader or '-'}  版本:{node.version or '-'}\n"
-                        f"{'已禁用' if not node.enabled else '已启用'}"
-                        f"{'  ·  ⚠ 缺失' if node.missing else ''}\n"
-                        f"{'点击高亮:看它依赖谁 / 谁依赖它'}")
-        self._on_click = None
-
-    def set_click_handler(self, fn):
-        self._on_click = fn
-
-    def mousePressEvent(self, ev):
-        super().mousePressEvent(ev)
-        if self._on_click:
-            self._on_click(self.node.mod_id)
-
-    def boundingRect(self) -> QRectF:
-        return QRectF(0, 0, self._w, self._h)
-
-    def paint(self, p: QPainter, *_):
-        state = ("missing" if self.node.missing else "optional" if self.node.placeholder else
-                 "disabled" if not self.node.enabled else "normal")
-        color = _NODE_COL[state]
-        p.setPen(QPen(QColor("#20262e"), 1))
-        p.setBrush(QBrush(color))
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.drawRoundedRect(self.boundingRect(), 5, 5)
-        p.setPen(QColor("#ffffff"))
-        p.setFont(self._font)
-        line_h = QFontMetricsF(self._font).height()
-        for i, line in enumerate(self._lines):
-            rect = QRectF(4, 4 + i * line_h, self._w - 8, line_h)
-            p.drawText(rect, Qt.AlignmentFlag.AlignCenter, line)
-
-
-class _EdgeItem(QGraphicsItem):
-    def __init__(self, x1, y1, x2, y2, etype: str):
-        super().__init__()
-        self.p1 = QPointF(x1, y1)
-        self.p2 = QPointF(x2, y2)
-        color, style = _EDGE_COL.get(etype, _EDGE_COL[md.REQUIRED])
-        self._pen = QPen(color, 1.6)
-        self._pen.setStyle(style)
-        self._color = color
-        self.setZValue(-1)
-        rect = QRectF(min(x1, x2), min(y1, y2), abs(x2 - x1), abs(y2 - y1)).adjusted(-8, -8, 8, 8)
-        self._rect = rect
-
-    def boundingRect(self) -> QRectF:
-        return self._rect
-
-    def paint(self, p: QPainter, *_):
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.setPen(self._pen)
-        p.drawLine(self.p1, self.p2)
-        # 箭头(在 target 端)
-        dx, dy = self.p2.x() - self.p1.x(), self.p2.y() - self.p1.y()
-        L = math.hypot(dx, dy) or 1
-        ux, uy = dx / L, dy / L
-        bx, by = self.p2.x() - ux * _ARROW_LEN, self.p2.y() - uy * _ARROW_LEN
-        ang = math.atan2(dy, dx)
-        a1 = ang + 2.6
-        a2 = ang - 2.6
-        tri = QPolygonF([QPointF(self.p2.x(), self.p2.y()),
-                         QPointF(bx + math.cos(a1) * _ARROW_LEN * 0.6, by + math.sin(a1) * _ARROW_LEN * 0.6),
-                         QPointF(bx + math.cos(a2) * _ARROW_LEN * 0.6, by + math.sin(a2) * _ARROW_LEN * 0.6)])
-        p.setBrush(QBrush(self._color))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawPolygon(tri)
-
-
-class _ZoomView(QGraphicsView):
-    """支持滚轮缩放 + 双击/按钮缩放到视野的视图(AnchorUnderMouse 缩放)。"""
-
-    def __init__(self, scene, parent=None):
-        super().__init__(scene, parent)
-        self._fit_requested = True   # 首次 show 后自动 fitInView
-        self._zoom_t = QTimer(self)
-        self._zoom_t.setSingleShot(True)
-        self._zoom_t.timeout.connect(self._do_fit)
-
-    def wheelEvent(self, event):
-        factor = 1.15 if event.angleDelta().y() > 0 else 1 / 1.15
-        self.scale(factor, factor)
-
-    def fit_now(self):
-        self.resetTransform()
-        self.fitInView(self.scene().itemsBoundingRect(), Qt.AspectRatioMode.KeepAspectRatio)
-
-    def showEvent(self, ev):
-        super().showEvent(ev)
-        if self._fit_requested:
-            self._fit_requested = False
-            self._zoom_t.start(0)
-
-    def _do_fit(self):
-        try:
-            self.fit_now()
-        except Exception:
-            pass
-
-
-class ModDependencyGraphDialog(QDialog):
-    """Mod 依赖网络对话框:蓝色=已装,灰=已禁用,红=缺少必需前置;
-    实线=必须依赖,虚线=可选依赖 / 不兼容(红色虚线)。拖拽平移,滚轮缩放。
-
-    大型整合包(几百个 mod)自动把画布按节点数放大 → 打开时整体 fit 缩小到一屏
-    (不拥挤、能看到全貌),想看哪块就点节点高亮 / 放大到那一带。"""
-
-    def __init__(self, inst_id: str, graph: md.ModGraph, parent=None):
-        super().__init__(parent)
-        # 这是面向复杂整合包的分析工作台，而非实例详情的附属弹窗。
-        self.setWindowFlag(Qt.WindowType.Window, True)
-        self.setWindowModality(Qt.WindowModality.NonModal)
-        self.setWindowTitle(f"Mod 依赖分析 — {inst_id}")
-        self.setObjectName("mod_dependency_workspace")
-        self.resize(1180, 760)
-        self.setMinimumSize(900, 620)
-        self._graph = graph
-        self._focused_id = None
-
+        from launcher_app.ui.workspace.quick_surface import QuickSurface
+        self._owner_context = parent
+        self._resources = resources
+        self._standalone = resources is None
+        self.instance_directory = ""
+        self.graph, self.instance, self.focus = graph, inst_id, ""
         font = QFont()
         font.setPointSize(9)
-        node_ids = [nid for nid, node in graph.nodes.items()]
-        edge_pairs = [(e.source, e.target) for e in graph.edges
-                      if e.source in graph.nodes and e.target in graph.nodes \
-                      and e.source != e.target]
-        n = len(node_ids)
-        # 画布按节点数扩大(避免几百个节点挤在一张小画布上):
-        # 每 ~1 个节点大约需要边长 k ≈ sqrt(W*H/n)*0.9,这里直接按 sqrt(n) 线性放大。
-        import math as _m
-        # 宽标签节点需要比“点布局”更大的平均间距；画布增大由初始 fit 负责缩放，
-        # 不会让打开图谱的第一眼更拥挤。
-        node_sizes = {nid: _node_size(node, font) for nid, node in graph.nodes.items()}
-        max_node_w = max((s[0] for s in node_sizes.values()), default=90.0)
-        max_node_h = max((s[1] for s in node_sizes.values()), default=30.0)
-        # 给长名称留足空间，但不强行按网格放大画布；相关 Mod 应优先保持相邻。
-        node_scale = _m.sqrt(max(n, 1))
-        canvas_w = max(1000, int(node_scale * 185), int(max_node_w * node_scale * 1.06 + 2 * _PAD))
-        canvas_h = max(700, int(node_scale * 140), int(max_node_h * node_scale * 4.8 + 2 * _PAD))
-        raw_pos = _force_layout(node_ids, edge_pairs, canvas_w, canvas_h, node_sizes)
-        self._pos, canvas_w, canvas_h = _fit_positions_to_scene(raw_pos, node_sizes)
+        sizes = {key: _node_size(node,font) for key,node in graph.nodes.items()}
+        pairs = [(e.source,e.target) for e in graph.edges if e.source in sizes and e.target in sizes and e.source != e.target]
+        scale = math.sqrt(max(1,len(sizes)))
+        pos = _force_layout(list(sizes), pairs, max(1000,int(scale*185)), max(700,int(scale*140)), sizes)
+        pos, width, height = _fit_positions_to_scene(pos,sizes)
+        self.nodes = {}
+        for key,node in graph.nodes.items():
+            x,y = pos[key]
+            w,h = sizes[key]
+            state = "missing" if node.missing else "optional" if node.placeholder else "normal" if node.enabled else "disabled"
+            self.nodes[key] = dict(key=key,x=x,y=y,w=w,h=h,lines=_node_label_lines(node.name,font),color=_NODE_COL[state].name())
+        self.edges = [e for e in graph.edges if e.source in sizes and e.target in sizes and e.source != e.target]
+        properties = {"graphWidth":width,"graphHeight":height}
+        if self._standalone:
+            self._surface = QuickSurface("ModGraph.qml", properties, None)
+            self._surface.setWindowFlag(Qt.WindowType.Window, True)
+            self._surface.setWindowTitle("Mod 依赖分析 — " + inst_id)
+            self._surface.resize(1180, 760)
+            self.root = self._surface.rootObject()
+        else:
+            self._surface = resources
+            self.root = resources.create_mod_graph(properties)
+        self.setParent(self._surface)
+        self.root.optionalChanged.connect(self.refresh)
+        self.root.focusOnlyChanged.connect(self.refresh)
+        self.root.find.connect(self.find)
+        self.root.pick.connect(self.pick)
+        self.refresh()
 
-        self.scene = QGraphicsScene(self)
-        self.scene.setSceneRect(0, 0, canvas_w, canvas_h)
-        # 先画边,再画节点(节点盖住线端)
-        self._edge_items = []   # (source, target, dependency_type, item)
-        self._items = {}        # mod_id -> _NodeItem
-        for e in graph.edges:
-            if e.source not in self._pos or e.target not in self._pos or e.source == e.target:
+    def rootObject(self):
+        return self.root
+
+    def findChild(self, *args):
+        return self.root.findChild(*args)
+
+    def property(self, name):
+        return self.instance_directory if name == "instanceDirectory" else self.root.property(name)
+
+    def setProperty(self, name, value):
+        if name == "instanceDirectory":
+            self.instance_directory = value
+            return True
+        return self.root.setProperty(name, value)
+
+    def window(self):
+        return self._surface.window()
+
+    def parentWidget(self):
+        return self._surface.parentWidget()
+
+    def isVisible(self):
+        if self._standalone:
+            return self._surface.isVisible()
+        return self._surface.isVisible() and self._resources.root.property("graphVisible")
+
+    def setVisible(self, visible):
+        if self._standalone:
+            self._surface.setVisible(visible)
+        else:
+            self._resources.root.setProperty("graphVisible", bool(visible))
+
+    def show(self):
+        self.setVisible(True)
+
+    def hide(self):
+        self.setVisible(False)
+
+    def raise_(self):
+        self.window().raise_()
+
+    def activateWindow(self):
+        self.window().activateWindow()
+
+    def close(self):
+        if self._standalone:
+            self._surface.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+            self._surface.close()
+        else:
+            self.hide()
+
+    def refresh(self):
+        edges = [e for e in self.edges if self.root.property("optional") or e.type != md.OPTIONAL]
+        ends = {e.target for e in edges}
+        self.visible = {k for k,n in self.graph.nodes.items() if not n.placeholder or k in ends}
+        if self.focus not in self.visible:
+            self.focus = ""
+        neighbors = {self.focus}
+        for e in edges:
+            if self.focus in (e.source,e.target):
+                neighbors.update((e.source,e.target))
+        only = self.root.property("focusOnly")
+        rows = []
+        for key,node in self.nodes.items():
+            if key in self.visible and (not only or not self.focus or key in neighbors):
+                rows.append(dict(node,alpha=1 if not self.focus or key in neighbors else .18))
+        lines = []
+        for e in edges:
+            near = not self.focus or self.focus in (e.source,e.target)
+            if only and not near:
                 continue
-            x1, y1 = self._pos[e.source]
-            x2, y2 = self._pos[e.target]
-            item = _EdgeItem(x1, y1, x2, y2, e.type)
-            self.scene.addItem(item)
-            self._edge_items.append((e.source, e.target, e.type, item))
-        for nid, node in graph.nodes.items():
-            if nid not in self._pos:
-                continue
-            x, y = self._pos[nid]
-            item = _NodeItem(node, x, y, font)
-            item.set_click_handler(self._focus_node)
-            self.scene.addItem(item)
-            self._items[nid] = item
+            a,b = self.nodes[e.source],self.nodes[e.target]
+            lines.append(dict(x=a["x"],y=a["y"],tx=b["x"],ty=b["y"],color=_EDGE_COL[e.type][0].name(),
+                              dash=e.type!=md.REQUIRED,alpha=1 if near else .1))
+        self.root.setProperty("nodes",rows)
+        self.root.setProperty("edges",lines)
+        missing = sum(self.graph.nodes[k].missing for k in self.visible)
+        self.root.setProperty("summary",f"{self.instance} · {len(rows)} 个节点 · {len(lines)} 条依赖关系 · {missing} 个缺失依赖")
 
-        self.view = _ZoomView(self.scene, self)
-        self.view.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        self.view.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
-        self.view.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
-        self.view.setBackgroundBrush(QBrush(QColor("#1e2430")))
+    def pick(self,key):
+        self.focus = key if key in self.visible else ""
+        self.refresh()
+        node = self.graph.nodes.get(self.focus)
+        self.root.setProperty("message", f"{node.name} · {node.mod_id} · {node.version} · {node.file}" if node else "")
+        if node:
+            pt = self.nodes[key]
+            self.root.center.emit(pt["x"],pt["y"])
 
-        # ---- 顶部:定位搜索 + 缩放控制 ----
-        self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("输入 mod 名 / id 回车定位(如 tacz、create、flywheel)")
-        self.search_edit.setClearButtonEnabled(True)
-        self.search_edit.returnPressed.connect(self._locate_from_search)
-        self._search_status = QLabel("")
-        self._search_status.setStyleSheet("color: #aab3c0;")
-        self._search_status.setMaximumWidth(260)
-        fit_btn = QPushButton("⌖ 适应")
-        fit_btn.clicked.connect(self.view.fit_now)
-        zin = QPushButton("＋")
-        zin.setFixedWidth(32)
-        zin.clicked.connect(lambda: self.view.scale(1.2, 1.2))
-        zout = QPushButton("－")
-        zout.setFixedWidth(32)
-        zout.clicked.connect(lambda: self.view.scale(1 / 1.2, 1 / 1.2))
-        clear_btn = QPushButton("取消高亮")
-        clear_btn.clicked.connect(lambda: self._apply_highlight(None))
-        self.focus_only = QCheckBox("专注模式")
-        self.focus_only.setToolTip("选中节点后隐藏无关节点和连线，适合大型整合包逐块排查")
-        self.focus_only.toggled.connect(lambda _checked: self._apply_highlight(self._focused_id))
-        optional_count = sum(1 for edge in graph.edges if edge.type == md.OPTIONAL)
-        self.show_optional = QCheckBox(f"显示可选依赖（{optional_count}）")
-        self.show_optional.setChecked(False)
-        self.show_optional.setToolTip("默认隐藏选装关系和仅由选装关系产生的未安装节点")
-        self.show_optional.toggled.connect(self._apply_dependency_filter)
+    def find(self,query):
+        term = query.strip().casefold()
+        if term:
+            for key,node in self.graph.nodes.items():
+                if key in self.visible and (term in key.casefold() or term in node.name.casefold()):
+                    self.pick(key)
+                    return
+            self.root.setProperty("message","没找到：" + query)
 
-        top = QHBoxLayout()
-        top.addWidget(self.search_edit, 1)
-        top.addWidget(self._search_status)
-        top.addWidget(fit_btn)
-        top.addWidget(zin)
-        top.addWidget(zout)
-        top.addWidget(self.show_optional)
-        top.addWidget(self.focus_only)
-        top.addWidget(clear_btn)
 
-        # ---- 概览 ----
-        st = graph.stats()
-        self.overview = QLabel(
-            f"共 {st['mods']} 个 Mod，{st.get('embedded', 0)} 个内嵌组件，"
-            f"{st['edges']} 条依赖关系," 
-            f"{st['missing']} 个缺失依赖"
-            f"   ·   实例: {inst_id}")
-        self.overview.setStyleSheet("color: #e8ecf2; font-weight: bold; background: transparent;")
+def open_mod_dependency_graph(inst_id, graph, instance_directory, parent=None, resources=None):
+    """Show the graph inside an instance's Mod page, with a standalone fallback."""
+    import os
 
-        legend = QLabel(
-            "● 蓝=已装  ·  ● 灰=已禁用  ·  ● 红=缺少必需前置\n"
-            "实线=必须依赖  ·  可选依赖可在上方显示  ·  红色虚线=不兼容冲突\n"
-            "这是独立分析窗口：可保留打开并继续管理实例。拖拽平移、滚轮缩放；点节点高亮它和它依赖/被依赖的对象，"
-            "大型整合包可开启「专注模式」隐藏无关节点。\n"
-            "未安装的可选项默认隐藏；未安装的冲突对象属于正常状态，不显示为缺失。")
+    normalized = os.path.normcase(os.path.abspath(instance_directory))
+    graphs = getattr(parent, "_mod_dependency_graphs", {}) if parent is not None else {}
+    previous = graphs.get(normalized)
+    if isinstance(previous, ModDependencyGraphDialog):
+        previous.show()
+        if resources is None:
+            previous.raise_()
+            previous.activateWindow()
+        return previous
 
-        layout = QVBoxLayout(self)
-        layout.addWidget(self.overview)
-        layout.addLayout(top)
-        layout.addWidget(self.view, 1)
-        layout.addWidget(legend)
-        self._apply_dependency_filter()
-
-    def _apply_dependency_filter(self, _checked=None):
-        """Hide optional edges and optional-only missing placeholders by default."""
-        show_optional = self.show_optional.isChecked()
-        visible_edges = []
-        visible_placeholders = set()
-        visible_missing = set()
-        for source, target, edge_type, item in self._edge_items:
-            visible = show_optional or edge_type != md.OPTIONAL
-            item.setVisible(visible)
-            if visible:
-                visible_edges.append((source, target, edge_type, item))
-                target_node = self._graph.nodes.get(target)
-                if target_node and target_node.placeholder:
-                    visible_placeholders.add(target)
-                    if target_node.missing:
-                        visible_missing.add(target)
-        for mod_id, item in self._items.items():
-            node = self._graph.nodes[mod_id]
-            item.setVisible(not node.placeholder or mod_id in visible_placeholders)
-        focused_item = self._items.get(self._focused_id) if self._focused_id else None
-        if self._focused_id and (focused_item is None or not focused_item.isVisible()):
-            self._focused_id = None
-            self._search_status.clear()
-        installed = sum(1 for node in self._graph.nodes.values()
-                        if not node.placeholder and '!' not in node.file)
-        embedded = sum(1 for node in self._graph.nodes.values()
-                       if not node.placeholder and '!' in node.file)
-        self.overview.setText(
-            f"当前显示 {installed} 个 Mod，{embedded} 个内嵌组件，{len(visible_edges)} 条依赖关系，"
-            f"{len(visible_missing)} 个缺失依赖   ·   实例：{self.windowTitle().split('—', 1)[-1].strip()}")
-        self._apply_highlight(self._focused_id)
-
-    # ---- 高亮:点节点 → 它 + 直接相连的节点全亮,其余变淡 ----
-    def _apply_highlight(self, focus: str | None):
-        self._focused_id = focus
-        nb = set()
-        if focus:
-            for s, t, _type, item in self._edge_items:
-                if not item.isVisible():
-                    continue
-                if s == focus:
-                    nb.add(t)
-                if t == focus:
-                    nb.add(s)
-        for mid, item in self._items.items():
-            if not item.isVisible():
-                continue
-            on = focus is None or mid == focus or mid in nb
-            item.setOpacity(1.0 if on else (0.0 if self.focus_only.isChecked() else 0.18))
-        for s, t, _type, item in self._edge_items:
-            if not item.isVisible():
-                continue
-            on = focus is None or focus in (s, t)
-            item.setOpacity(1.0 if on else (0.0 if self.focus_only.isChecked() else 0.10))
-
-    def _focus_node(self, mod_id: str):
-        item = self._items.get(mod_id)
-        if item is None:
-            return
-        self._apply_highlight(mod_id)
-        self._search_status.setText(
-            f"高亮:{self._graph.nodes[mod_id].name}  (点击别处或按「取消高亮」恢复)")
-        self.view.centerOn(item)
-        # 放大一点,看清这块
-        self.view.scale(1.28, 1.28)
-
-    def _locate_from_search(self):
-        q = self.search_edit.text().strip().lower()
-        if not q:
-            return
-        for mid, item in self._items.items():
-            if not item.isVisible():
-                continue
-            node = self._graph.nodes[mid]
-            if q in mid.lower() or q in (node.name or "").lower():
-                self.search_edit.setText(mid)
-                self._focus_node(mid)
-                return
-        self._search_status.setText(f"没找到:{q}(试着输入 mod 的 id,如 tacz)")
+    dialog = ModDependencyGraphDialog(inst_id, graph, parent, resources=resources)
+    dialog.setProperty("instanceDirectory", normalized)
+    if parent is not None:
+        graphs[normalized] = dialog
+        parent._mod_dependency_graphs = graphs
+        dialog.destroyed.connect(
+            lambda *_: graphs.pop(normalized, None) if graphs.get(normalized) is dialog else None)
+    dialog.show()
+    return dialog

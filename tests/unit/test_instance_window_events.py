@@ -10,8 +10,9 @@ from PySide6.QtCore import Qt, QUrl
 
 
 def handler(name):
-    tree = ast.parse((Path(__file__).resolve().parents[2] / 'main.py').read_text(encoding='utf-8-sig'))
-    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'MainWindow')
+    module = 'window_events' if name == 'dropEvent' else 'library'
+    tree = ast.parse((Path(__file__).resolve().parents[2] / 'launcher_app/ui/workspace' / (module + '.py')).read_text(encoding='utf-8-sig'))
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef))
     method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == name)
     namespace = {'os': os, 'Qt': Qt}
     exec(compile(ast.Module(body=[method], type_ignores=[]), 'main.py', 'exec'), namespace)

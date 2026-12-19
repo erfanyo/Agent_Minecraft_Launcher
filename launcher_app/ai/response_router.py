@@ -2,6 +2,7 @@
 import requests
 from typing import Callable, cast
 from launcher_app.ai.assistant_defaults import LOCAL_MODEL_ID
+from launcher_app.ai.model_profiles import model_max_output_tokens
 from launcher_app.ai.tool_catalog import TOOLS, CLOUD_MAX_TOKENS, mount_tools_for
 from launcher_app.ai.tool_executor import build_executor
 
@@ -22,10 +23,11 @@ def chat_with_tools(messages: list, settings: dict, tools: list[dict] | None,
                     cancel_event=None, stop_after_first_tool=False):
     """Shared progress-bounded loop; max_rounds is a deprecated compatibility argument."""
     from launcher_app.ai.ai_run import run
+    max_tokens = model_max_output_tokens(settings, CLOUD_MAX_TOKENS)
     return run(messages, settings, tools, executor, max_rounds=max_rounds,
                on_tool=on_tool, on_user_ask=on_user_ask,
                return_messages=return_messages, cancel_event=cancel_event,
-               max_tokens=CLOUD_MAX_TOKENS,
+               max_tokens=max_tokens,
                stop_after_first_tool=stop_after_first_tool)
 
 def _cloud_available_settings(settings: dict) -> bool:

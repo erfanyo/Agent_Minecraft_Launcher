@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import pytest
 from PySide6.QtGui import QPalette
-from PySide6.QtWidgets import QLabel, QPushButton
+from PySide6.QtQuick import QQuickItem
 from launcher_app.core import i18n
 from launcher_app.ui.ui_style import refresh_theme
 from launcher_app.ui.ui_tokens import set_theme_mode, theme_mode
@@ -14,7 +14,7 @@ pytestmark = pytest.mark.ui
 
 
 @pytest.mark.parametrize('theme', ['light', 'dark'])
-@pytest.mark.parametrize('page', ['Game', 'Language', 'Appearance', 'System'])
+@pytest.mark.parametrize('page', ['Game', 'Language', 'Appearance', 'System', 'Backups', 'About'])
 def test_english_settings_preview(qtbot, monkeypatch, request, theme, page):
     for key in ('_current', '_lang_pack_id', '_lang_pack', 'PACK_DIR', '_PACKS'):
         monkeypatch.setattr(i18n, key, copy.deepcopy(getattr(i18n, key)))
@@ -31,7 +31,7 @@ def test_english_settings_preview(qtbot, monkeypatch, request, theme, page):
         center.resize(1080, 760)
         labels = center.shell.menu.items()
         index = labels.index(page)
-        center.shell.stack.setCurrentIndex(index)
+        center.shell.switch_to(index)
         center.show()
         qtbot.wait(30)
         palette = center.palette()
@@ -39,11 +39,13 @@ def test_english_settings_preview(qtbot, monkeypatch, request, theme, page):
         background_lightness = palette.color(QPalette.ColorRole.Window).lightness()
         assert (text_lightness > background_lightness) == (theme == 'dark')
         if page == 'Game':
-            assert any(label.text() == 'Memory allocation' for label in center.findChildren(QLabel))
+            assert any(item.property('text') == 'Memory allocation' for item in center.game_page.rootObject().findChildren(QQuickItem))
         if page == 'Language':
-            assert sum(center.language_combo.itemData(i) == 'en' for i in range(center.language_combo.count())) == 1
+            root = center.language_page.rootObject()
+            assert root.property('languageKey') == 'en'
+            assert sum(row['key'] == 'en' for row in root.property('choices')) == 1
         if page == 'System':
-            assert any(button.text() == 'Restore all dismissed notices' for button in center.findChildren(QPushButton))
+            assert any(item.property('text') == 'Restore all dismissed notices' for item in center.system_page.rootObject().findChildren(QQuickItem))
         folder = Path(request.config.getoption('--ui-artifacts')) / 'english-preview'
         folder.mkdir(parents=True, exist_ok=True)
         assert center.grab().save(str(folder / f'{theme}-{page.lower()}.png'))

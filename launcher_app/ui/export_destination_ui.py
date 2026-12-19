@@ -1,76 +1,58 @@
 """Reusable directory + filename picker for ZIP exports."""
 from __future__ import annotations
-from launcher_app.core.i18n import t
 from pathlib import Path
+import re
 
-from PySide6.QtWidgets import (QDialog, QFileDialog, QFormLayout, QHBoxLayout,
-                               QLineEdit, QMessageBox, QPushButton, QVBoxLayout)
+from launcher_app.core.i18n import t
+from launcher_app.ui.file_picker import pick_folder
+from launcher_app.ui.workspace.quick_dialog import QuickDialog
 
-from launcher_app.ui.ui_style import card_btn_style, set_style
 
-
-class ZipDestinationDialog(QDialog):
+class ZipDestinationDialog(QuickDialog):
     def __init__(self, title, default_directory, default_filename, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(title)
-        self.resize(610, 170)
-        layout = QVBoxLayout(self)
-        form = QFormLayout()
-        self.directory = QLineEdit(str(default_directory))
-        browse = QPushButton(t('选择文件夹…'))
-        set_style(browse, card_btn_style)
-        browse.clicked.connect(self._browse)
-        row = QHBoxLayout()
-        row.addWidget(self.directory, 1)
-        row.addWidget(browse)
-        form.addRow(t('保存目录：'), row)
-        self.filename = QLineEdit(str(default_filename))
-        self.filename.setPlaceholderText(t('例如 amcl-server-runtime.zip'))
-        form.addRow(t('文件名：'), self.filename)
-        layout.addLayout(form)
-        buttons = QHBoxLayout()
-        buttons.addStretch()
-        cancel = QPushButton(t('取消'))
-        confirm = QPushButton(t('确定'))
-        for button in (cancel, confirm):
-            set_style(button, card_btn_style)
-        cancel.clicked.connect(self.reject)
-        confirm.clicked.connect(self._accept_checked)
-        buttons.addWidget(cancel)
-        buttons.addWidget(confirm)
-        layout.addLayout(buttons)
+        self._owner = parent
         self.destination = None
+        super().__init__(parent, 'ZipDestination.qml', title, (610, 230), {
+            'directory': str(default_directory), 'filename': str(default_filename),
+            'labels': {
+                'directory': t('保存目录：'), 'filename': t('文件名：'),
+                'browse': t('选择文件夹…'), 'cancel': t('取消'), 'confirm': t('确定'),
+                'placeholder': t('例如 amcl-server-runtime.zip'),
+            },
+        })
+        self.content.browse.connect(self._browse)
+        self.content.confirm.connect(self._accept_checked)
 
     def _browse(self):
-        start = self.directory.text().strip()
+        start = self.content.property('directoryText').strip()
         if not Path(start).is_dir():
             start = str(Path(start).parent) if start else str(Path.home())
-        chosen = QFileDialog.getExistingDirectory(self, t('选择保存目录'), start)
+        chosen = pick_folder(self._owner, t('选择保存目录'), start)
         if chosen:
-            self.directory.setText(chosen)
+            self.content.setProperty('directoryText', chosen)
 
     def _accept_checked(self):
+        self.content.setProperty('errorText', '')
         try:
-            self.destination = compose_zip_destination(
-                self.directory.text(), self.filename.text())
+            destination = compose_zip_destination(
+                self.content.property('directoryText'), self.content.property('filenameText'))
         except ValueError as exc:
-            QMessageBox.information(self, t('导出位置不完整'), str(exc))
+            self.content.setProperty('errorText', str(exc))
             return
-        if Path(self.destination).exists():
-            QMessageBox.information(self, t('文件已存在'), t('请换一个文件名；AMCL 不会覆盖已有导出。'))
+        if Path(destination).exists():
+            self.content.setProperty('errorText', t('文件已存在，请换一个文件名；AMCL 不会覆盖已有导出。'))
             return
+        self.destination = destination
         self.accept()
 
 
 def choose_zip_destination(parent, title, default_directory, default_filename):
     dialog = ZipDestinationDialog(title, default_directory, default_filename, parent)
-    return dialog.destination if dialog.exec() == QDialog.DialogCode.Accepted else None
+    return dialog.destination if dialog.exec() == 1 else None
 
 
 # ===================== Merged from export_paths.py =====================
 """Small path helpers shared by export UIs and headless code."""
-from pathlib import Path
-import re
 
 
 def compose_zip_destination(directory, filename):

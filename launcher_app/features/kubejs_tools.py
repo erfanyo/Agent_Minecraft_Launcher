@@ -10,83 +10,47 @@ FEATURE_API_VERSION = 1
 #: KubeJS 自身的 mod id 就是 kubejs。
 WATCH_MODS = ("kubejs",)
 
-from launcher_app.core.i18n import t
-from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QPushButton,
-                               QVBoxLayout, QWidget)
+import os
+
+
+def build_view(root, kind):
+    from launcher_app.ui.kubejs_viewer import KubejsViewer
+    directory = os.path.join(root, 'kubejs')
+    viewer = KubejsViewer(directory)
+    viewer.set_log(_collect_log({'kind': kind, 'kubejs': directory}))
+    return viewer
+
+
+def build_controller(root, kind, scene):
+    """Bind KubeJS controller to an existing KubeScripts.qml root in a shared scene."""
+    from launcher_app.ui.kubejs_viewer import KubejsController
+    directory = os.path.join(root, 'kubejs')
+    controller = KubejsController(directory, scene)
+    controller.set_log(_collect_log({'kind': kind, 'kubejs': directory}))
+    return controller
+
+
+def build_page(root, kind, create_page):
+    """Create a KubeScripts.qml page inside a shared scene and attach its controller."""
+    from launcher_app.ui.kubejs_viewer import kubejs_viewer_properties
+    page = create_page("KubeScripts.qml", kubejs_viewer_properties())
+    controller = build_controller(root, kind, page.rootObject())
+    controller.setParent(page.rootObject())
+    page._controller = controller
+    return page
+
+
+def build_scene(root, kind):
+    """Describe the KubeJS page for shared scene hosts (instance details)."""
+    from launcher_app.ui.kubejs_viewer import kubejs_viewer_properties
+    from launcher_app.ui.quick_center import ScenePage
+    return ScenePage("KubeScripts.qml", kubejs_viewer_properties(),
+                     lambda scene, host: build_controller(root, kind, scene))
 
 
 def register(api):
-    def build_tab():
-        from launcher_app.instances.kubejs_targets import all_targets, find_target, label_for, target_key
-        from launcher_app.ui.kubejs_viewer import KubejsViewer
-        from paths import GAME_DIR
-
-        page = QWidget()
-        layout = QVBoxLayout(page)
-
-        row = QHBoxLayout()
-        row.addWidget(QLabel(t('选择实例/服务端：')))
-        combo = QComboBox()
-        combo.setMinimumWidth(260)
-        refresh_btn = QPushButton(t('重新扫描'))
-        row.addWidget(combo, 1)
-        row.addWidget(refresh_btn)
-        layout.addLayout(row)
-
-        holder = QVBoxLayout()
-        layout.addLayout(holder, 1)
-
-        state = {'viewer': None, 'targets': []}
-
-        def clear_viewer():
-            viewer = state['viewer']
-            if viewer is not None:
-                holder.removeWidget(viewer)
-                viewer.setParent(None)
-                viewer.deleteLater()
-                state['viewer'] = None
-
-        def open_target(target):
-            clear_viewer()
-            if target is None:
-                return
-            viewer = KubejsViewer(target['kubejs'])
-            state['viewer'] = viewer
-            holder.addWidget(viewer, 1)
-            # 记住选择:下次打开直接回到同一个目标
-            api.set_config('last_target', target_key(target))
-            # 顺带把日志里的 KubeJS 报错喂进去(有服务端就看服务端的)
-            viewer.set_log(_collect_log(target))
-
-        def reload_targets():
-            targets = all_targets(GAME_DIR)
-            state['targets'] = targets
-            combo.blockSignals(True)
-            combo.clear()
-            if not targets:
-                combo.addItem(t('（没有找到带 kubejs 目录的实例或服务端）'), None)
-            else:
-                for target in targets:
-                    combo.addItem(label_for(target), target_key(target))
-                last = api.get_config('last_target', '')
-                index = combo.findData(last)
-                combo.setCurrentIndex(index if index >= 0 else 0)
-            combo.blockSignals(False)
-            combo.setEnabled(bool(targets))
-            if targets:
-                open_target(find_target(targets, combo.currentData()))
-            else:
-                clear_viewer()
-
-        def on_changed(_index):
-            open_target(find_target(state['targets'], combo.currentData()))
-
-        combo.currentIndexChanged.connect(on_changed)
-        refresh_btn.clicked.connect(reload_targets)
-        reload_targets()
-        return page
-
-    api.register_main_tab(label=FEATURE_NAME, build_fn=build_tab)
+    api.register_instance_section(FEATURE_NAME, lambda ctx: build_scene(ctx.instance_dir, 'client'),
+                                  watch_mods=WATCH_MODS)
 
 
 def _collect_log(target) -> str:

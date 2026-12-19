@@ -4,11 +4,11 @@
 from launcher_app.core.i18n import t
 def copy_with_feedback(button, text):
     from PySide6.QtCore import QTimer
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtGui import QGuiApplication
     if not text:
         return
-    QApplication.clipboard().setText(str(text))
-    if QApplication.clipboard().text() != str(text):
+    QGuiApplication.clipboard().setText(str(text))
+    if QGuiApplication.clipboard().text() != str(text):
         button.setToolTip(t('复制未完成，请重试。'))
         return
     timer = getattr(button, '_copy_feedback_timer', None)

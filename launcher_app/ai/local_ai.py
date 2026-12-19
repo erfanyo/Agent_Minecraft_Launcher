@@ -152,8 +152,8 @@ def _gpu_flags(backend: str) -> list[str]:
 
 
 def _ensure_llama_runtime():
-    """PyInstaller 打包时 llama-cpp 随 exe 内置(_MEIPASS/runtime/llama-cpp);
-    首次运行时复制到便携目录 AMCL/runtime/llama-cpp(临时解压目录重启即丢,不能直接用)。"""
+    """兼容旧包：若旧 exe 仍内置 llama.cpp，首次运行时复制到 AMCL/runtime/llama-cpp。
+    2.0 版本起主 exe 不再内置，由可选的 LocalAI-Runtime 包提供运行时。"""
     if os.path.isfile(SERVER_EXE):
         return
     meipass = getattr(sys, "_MEIPASS", "")
@@ -665,8 +665,9 @@ class GrammarToolEngine:
             server_exe, backend = resolve_server_exe(self.gpu)
             self.backend = backend
             if not os.path.exists(server_exe):
-                raise RuntimeError(f"llama-server 不存在:{server_exe}(先运行 tools/fetch_llamacpp.py"
-                                   + (" --variant vulkan)" if backend == "vulkan" else ")"))
+                raise RuntimeError(
+                    f"未安装本地 AI 运行时:{server_exe}（请下载并解压 "
+                    "AgentMinecraftLauncher-Windows-LocalAI-Runtime.zip 到启动器所在目录）")
             flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
             cmd = [server_exe, "-m", model_path, "--port", str(self.port),
                    "-c", "2048", "--no-webui", "-np", "1", "--log-disable"]

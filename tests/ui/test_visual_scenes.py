@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 import pytest
+from PySide6.QtQuick import QQuickWindow
 from launcher_app.ui.ui_tokens import set_theme_mode
 from launcher_app.ui.ui_style import refresh_theme
 
@@ -34,8 +35,9 @@ def test_visual_scene(hub, qtbot, request, theme, scene):
     folder = Path(request.config.getoption('--ui-artifacts')) / 'scenes'
     folder.mkdir(parents=True, exist_ok=True)
     stem = f'{theme}-{scene}'
-    assert target.grab().save(str(folder / (stem + '.png')))
+    image = target.grabWindow() if isinstance(target, QQuickWindow) else target.grab()
+    assert image.save(str(folder / (stem + '.png')))
     (folder / (stem + '.json')).write_text(json.dumps({
         'theme': theme, 'scene': scene, 'width': target.width(), 'height': target.height(),
-        'devicePixelRatio': target.devicePixelRatioF(), 'tasks': hub.tabs.count(),
+        'devicePixelRatio': target.devicePixelRatio(), 'tasks': hub.tabs.count(),
     }, indent=2), encoding='utf-8')

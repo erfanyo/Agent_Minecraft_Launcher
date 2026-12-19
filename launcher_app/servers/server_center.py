@@ -5,12 +5,11 @@ from launcher_app.ui.task_center import task_question
 from pathlib import Path
 import shutil
 import uuid
-from PySide6.QtCore import Qt, QUrl, QTimer, Signal
+from PySide6.QtCore import QObject, QUrl, QTimer, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
-    QListWidget, QListWidgetItem, QLabel, QFileDialog, QMessageBox, QPlainTextEdit,
-    QDialog, QDialogButtonBox, QInputDialog, QLineEdit, QProgressBar, QTextBrowser,
-    QMenu, QSplitter)
+from launcher_app.ui.dialog_buttons import StandardButton
+from launcher_app.ui.quick_inputs import ask_text, choose_item
+from launcher_app.ui.workspace.quick_dialog import QuickDialog
 from launcher_app.core.background_tasks import BackgroundTask
 from launcher_app.resources.archive_inspection import inspect_archive
 from launcher_app.servers.server_packs import list_servers, import_server_pack
@@ -20,175 +19,85 @@ from launcher_app.servers.server_host_client import (managed_status, send_server
                                 start_managed_server)
 from launcher_app.servers.server_service import select_server_java  # Qt-free domain layer
 import paths
-from launcher_app.ui.ui_style import popup_menu_style, set_style, progress_bar_style
 from launcher_app.ui.task_center import task_question, task_center_for
 
 
-class MinecraftEulaDialog(QDialog):
-    """Keep acceptance locked until the official text reaches its end."""
+class ServerDocumentDialog(QuickDialog):
+    def __init__(self, title, text, parent=None, *, intro='', source=None):
+        labels = dict(close=t('关闭') if source is None else t('取消'))
+        if source is not None:
+            labels.update(source=t('在浏览器中打开官方 EULA'), accept=t('我已阅读并同意，继续启动'),
+                          read=t('请阅读并滑到正文底部，之后才能同意。'),
+                          ready=t('已阅读到末尾。只有点击右下角按钮后，才会为这个服务端写入同意记录。'))
+        super().__init__(parent, 'ServerDocument.qml', title, (760, 620), dict(
+            document=text, introduction=intro, labels=labels, agreement=source is not None))
+        self.form = self.content
+        if source is not None:
+            self.form.openSource.connect(lambda: QDesktopServices.openUrl(QUrl(source)))
+            self.form.confirmed.connect(lambda: self.accept() if self.form.property('reachedEnd') else None)
+
+
+class MinecraftEulaDialog(ServerDocumentDialog):
     def __init__(self, payload, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(t('Minecraft 服务端最终用户许可协议'))
-        self.resize(760, 620)
-        layout = QVBoxLayout(self)
-        intro = QLabel(
-            t('启动 Minecraft 服务端前，需要由你本人同意 Mojang / Microsoft 的 EULA。下面显示的是刚从官方网站加载的正文；AMCL 不是协议的一方，也不能代你同意。'))
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
-        self.text = QTextBrowser()
-        self.text.setPlainText(payload['text'])
-        layout.addWidget(self.text, 1)
-        source = QLabel(t('<a href="{v0}">在浏览器中打开官方 EULA</a>').format(v0=(payload["url"])))
-        source.setOpenExternalLinks(True)
-        layout.addWidget(source)
-        self.hint = QLabel(t('请阅读并滑到正文底部，之后才能同意。'))
-        self.hint.setWordWrap(True)
-        layout.addWidget(self.hint)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
-        self.accept_button = buttons.addButton(
-            '我已阅读并同意，继续启动', QDialogButtonBox.ButtonRole.AcceptRole)
-        self.accept_button.setEnabled(False)
-        buttons.rejected.connect(self.reject)
-        self.accept_button.clicked.connect(self.accept)
-        layout.addWidget(buttons)
-        bar = self.text.verticalScrollBar()
-        bar.valueChanged.connect(self._update_accept)
-        bar.rangeChanged.connect(lambda _minimum, _maximum: self._update_accept())
-        QTimer.singleShot(0, self._update_accept)
-
-    def _update_accept(self, *_args):
-        bar = self.text.verticalScrollBar()
-        reached = bar.maximum() == 0 or bar.value() >= bar.maximum()
-        self.accept_button.setEnabled(reached)
-        if reached:
-            self.hint.setText(
-                t('已阅读到末尾。只有点击右下角按钮后，才会为这个服务端写入同意记录。'))
+        super().__init__(t('Minecraft 服务端最终用户许可协议'), payload['text'], parent,
+                         intro=t('启动 Minecraft 服务端前，需要由你本人同意 Mojang / Microsoft 的 EULA。下面显示的是刚从官方网站加载的正文；AMCL 不是协议的一方，也不能代你同意。'),
+                         source=payload['url'])
 
 
-class ServerCenter(QWidget):
-    count_changed = Signal(int)
-    selection_changed = Signal(object)
-    running_changed = Signal(bool)
-    repair_finished = Signal(object)
-    repair_progress = Signal(object)
-    details_requested = Signal()
+def server_workspace_labels():
+    return dict(
+        hint=t('选择服务端后，启动、目录、Mod 和管理操作会出现在左侧；这里保留列表、任务进度和控制台。'),
+        start=t('启动服务端'), stop=t('停止服务端'), folder=t('打开服务端文件夹'),
+        details=t('服务端详情'), refresh=t('刷新服务端列表'), ready=t('就绪'),
+        search=t('搜索服务端日志关键词'), previous=t('上一个'), next=t('下一个'), clear=t('清除'),
+        command=t('输入服务端指令，例如：say 服务器将在 5 分钟后重启'), send=t('发送'))
 
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._attached_session = None
-        self._log_path = None
-        self._log_offset = 0
-        self._last_running = False
-        self._repair = None
-        self._last_repair = None
-        layout = QVBoxLayout(self)
-        hint = QLabel(t('选择服务端后，启动、目录、Mod 和管理操作会出现在左侧；这里保留列表、任务进度和控制台。'))
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
-        # Kept as a public busy-state anchor for background tasks. The visible
-        # action lives in VersionHome's left command panel.
-        self.import_btn = QPushButton(t('导入服务端压缩包'))
-        self.import_btn.clicked.connect(self.choose_import)
-        self.import_btn.hide()
-        self.list = QListWidget()
-        self.list.currentItemChanged.connect(self._selection_changed)
-        self.list.itemDoubleClicked.connect(lambda _: self.launch())
-        self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.list.customContextMenuRequested.connect(self._show_server_menu)
-        self.console_splitter = QSplitter(Qt.Orientation.Vertical, self)
-        self.console_splitter.setChildrenCollapsible(False)
-        self.console_splitter.addWidget(self.list)
-        console = QWidget(self.console_splitter)
-        console_layout = QVBoxLayout(console)
-        console_layout.setContentsMargins(0, 0, 0, 0)
-        self.console_splitter.addWidget(console)
-        self.console_splitter.setStretchFactor(0, 2)
-        self.console_splitter.setStretchFactor(1, 3)
-        self.console_splitter.setSizes([200, 300])
-        layout.addWidget(self.console_splitter, 1)
-        self.task_status = QLabel(t('就绪'))
-        self.task_status.setWordWrap(True)
-        console_layout.addWidget(self.task_status)
-        self.task_progress = QProgressBar()
-        set_style(self.task_progress, progress_bar_style)
-        self.task_progress.setRange(0, 1000)
-        self.task_progress.setValue(0)
-        self.task_progress.hide()
-        console_layout.addWidget(self.task_progress)
-        from launcher_app.ui.searchable_log import SearchableLogView
-        self.log = SearchableLogView(self)
-        self.log.setReadOnly(True)
-        self.log.setMaximumBlockCount(20000)
-        console_layout.addWidget(self.log.search_bar)
-        console_layout.addWidget(self.log, 1)
-        command_row = QHBoxLayout()
-        self.command_input = QLineEdit()
-        self.command_input.setPlaceholderText(t('输入服务端指令，例如：say 服务器将在 5 分钟后重启'))
-        self.command_input.setClearButtonEnabled(True)
-        self.command_input.returnPressed.connect(self.send_command)
-        self.command_button = QPushButton(t('发送'))
-        self.command_button.clicked.connect(self.send_command)
-        command_row.addWidget(self.command_input, 1)
-        command_row.addWidget(self.command_button)
-        console_layout.addLayout(command_row)
-        self.command_input.setEnabled(False)
-        self.command_button.setEnabled(False)
-        self._session_timer = QTimer(self)
-        self._session_timer.setInterval(600)
-        self._session_timer.timeout.connect(self._poll_session)
-        self._session_timer.start()
+
+class ServerCenterController:
+    def _dialog_parent(self):
+        return self if getattr(self, "isWidgetType", lambda: False)() else getattr(self, "host", self)
 
     def refresh(self):
         current = self.selected()
         current_id = current.get('id') if current else None
-        self.list.blockSignals(True)
-        self.list.clear()
-        servers = list_servers(paths.GAME_DIR)
-        restore = None
-        for server in servers:
+        self.servers = list(list_servers(paths.GAME_DIR))
+        captions = []
+        for server in self.servers:
             report = server['report']
-            prefix = '候选 · ' if server.get('candidate') else ''
-            item = QListWidgetItem(f"{prefix}{server['name']} · {report.get('minecraftVersion') or '版本待确认'} · {report.get('loader', 'unknown')}")
-            item.setData(Qt.ItemDataRole.UserRole, server)
-            self.list.addItem(item)
-            if server.get('id') == current_id:
-                restore = item
-        self.list.setCurrentItem(restore or (self.list.item(0) if servers else None))
-        self.list.blockSignals(False)
-        self.count_changed.emit(len(servers))
-        self._attach_selected()
-        self.selection_changed.emit(self.selected())
+            prefix = t('候选 · ') if server.get('candidate') else ''
+            captions.append(f"{prefix}{server['name']} · {report.get('minecraftVersion') or t('版本待确认')} · {report.get('loader', 'unknown')}")
+        self.list_form.setProperty('rows', captions)
+        index = next((i for i, row in enumerate(self.servers) if row['id'] == current_id),
+                     0 if self.servers else -1)
+        self.count_changed.emit(len(self.servers))
+        self._select_row(index, force=True)
 
-    def _selection_changed(self, current, _previous):
-        if (self._repair and current is not None
-                and current.data(Qt.ItemDataRole.UserRole)['id'] != self._repair['id']):
+    def _select_row(self, index, force=False):
+        if not (-1 <= index < len(self.servers)) or (index == self._selected_index and not force):
+            return
+        self._selected_index = index
+        server = self.selected()
+        self.list_form.setProperty('selectedIndex', index)
+        if self._repair and server and server['id'] != self._repair['id']:
             self._finish_repair('cancelled')
         self._attach_selected()
-        self.selection_changed.emit(
-            current.data(Qt.ItemDataRole.UserRole) if current is not None else None)
+        self.selection_changed.emit(server)
 
     def selected(self):
-        item = self.list.currentItem()
-        return item.data(Qt.ItemDataRole.UserRole) if item else None
+        return self.servers[self._selected_index] if self._selected_index >= 0 else None
 
-    def _show_server_menu(self, pos):
-        item = self.list.itemAt(pos)
-        if item is None:
-            return
-        self.list.setCurrentItem(item)
-        server = self.selected()
-        if not server:
-            return
-        menu = QMenu(self.list)
-        set_style(menu, popup_menu_style)
-        running = self.is_running(server)
-        menu.addAction(t('停止服务端') if running else t('启动服务端'),
-                       self.stop if running else self.launch)
-        menu.addAction(t('打开服务端文件夹'), self.open_folder)
-        menu.addAction(t('服务端详情'), self.details_requested.emit)
-        menu.addSeparator()
-        menu.addAction(t('刷新服务端列表'), self.refresh)
-        menu.exec(self.list.viewport().mapToGlobal(pos))
+    def _list_action(self, key):
+        if key == 'toggle':
+            (self.stop if self.is_running() else self.launch)()
+        elif key == 'folder':
+            self.open_folder()
+        elif key == 'details':
+            self.details_requested.emit()
+        elif key == 'refresh':
+            self.refresh()
+
+    def _set_task_status(self, text):
+        self.task_form.setProperty('status', text)
 
     def is_running(self, server=None):
         server = server or self.selected()
@@ -215,16 +124,16 @@ class ServerCenter(QWidget):
 
     def _set_running_state(self, running):
         running = bool(running)
-        self.command_input.setEnabled(running)
-        self.command_button.setEnabled(running)
+        self.command_form.setProperty("running", running)
+        self.list_form.setProperty("running", running)
         self._session_timer.setInterval(600 if running else 4000)
         if running != self._last_running:
             self._last_running = running
             self.running_changed.emit(running)
         if running:
-            self.task_status.setText(t('服务端正在后台运行；关闭启动器不会停服。'))
+            self._set_task_status(t('服务端正在后台运行；关闭启动器不会停服。'))
         elif self._attached_session:
-            self.task_status.setText(t('服务端已退出；这里保留本次会话日志。'))
+            self._set_task_status(t('服务端已退出；这里保留本次会话日志。'))
 
     def _poll_session(self):
         server = self.selected()
@@ -248,9 +157,9 @@ class ServerCenter(QWidget):
         if action is RepairAction.READY:
             self._finish_repair('ready')
             message = f"服务端已启动完成；本轮停用了 {len(repair['disabled'])} 个 Mod。"
-            self.task_status.setText(message)
+            self._set_task_status(message)
             self.log.appendPlainText('[AMCL 修复测试] ' + message)
-            task_notice(self, t('服务端测试通过'), message + t('\n请再进服检查整合包玩法是否正常。'))
+            task_notice(self._dialog_parent(), t('服务端测试通过'), message + t('\n请再进服检查整合包玩法是否正常。'))
             return
         if action is RepairAction.ABORT_AND_DIAGNOSE:
             repair['processing'] = True
@@ -287,7 +196,7 @@ class ServerCenter(QWidget):
                 self.log.appendPlainText(
                     f"[AMCL 修复诊断] 待人工复核：{row.get('file', '')} · {row.get('reason', '')}")
             self._finish_repair('unresolved')
-            self.task_status.setText(t('自动诊断没有找到足够可靠的下一项，已停止。'))
+            self._set_task_status(t('自动诊断没有找到足够可靠的下一项，已停止。'))
             self.log.appendPlainText('[AMCL 修复测试] 没有足够证据指向仅客户端 Mod。'
                                      '已保留本次原始日志，'
                                      '也可以交给 AI 分析依赖或版本问题。')
@@ -298,35 +207,47 @@ class ServerCenter(QWidget):
                    f"证据：{row['reason']}\n{row.get('evidence') or ''}\n\n"
                    '停用会使该 Mod 在服务端提供的功能暂时不可用，可能影响依赖它的 Mod。'
                    '原 JAR 不会删除，随时可以恢复。\n\n停用这一项并再试一次？')
-        if not repair.get('auto_exclude') and task_question(self, t('服务端逐项修复'), message,
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.Yes) != QMessageBox.StandardButton.Yes:
+        def proceed():
+            from launcher_app.ai.agent_tools import set_server_mod_enabled
+            result = set_server_mod_enabled(server['id'], row['file'], False,
+                                            'diagnostic_only', game_dir=paths.GAME_DIR)
+            if not result.startswith('已停用'):
+                self._finish_repair('failed')
+                task_warning(self._dialog_parent(), t('未能停用 Mod'), result)
+                return
+            repair['disabled'].append(row['file'])
+            self._last_repair = {'id': server['id'], 'disabled': list(repair['disabled'])}
+            # Keep the old failed session out of polling while Java selection and
+            # the next host launch are asynchronous. Only the new session releases it.
+            repair['processing'] = True
+            self.log.appendPlainText('[AMCL 修复测试] ' + result)
+            self._set_task_status(t('已停用一项，正在重新启动验证…'))
+            self._repair_update('已停用 ' + row['file'] + '，正在准备下一轮启动…')
+            QTimer.singleShot(0, lambda: self.launch() if self._repair is repair else None)
+        def cancel():
             self._finish_repair('cancelled')
-            self.task_status.setText(t('你取消了这项修改，修复测试已停止。'))
+            self._set_task_status(t('你取消了这项修改，修复测试已停止。'))
+        if repair.get('auto_exclude'):
+            proceed()
             return
-        from launcher_app.ai.agent_tools import set_server_mod_enabled
-        result = set_server_mod_enabled(server['id'], row['file'], False,
-                                        'diagnostic_only', game_dir=paths.GAME_DIR)
-        if not result.startswith('已停用'):
-            self._finish_repair('failed')
-            task_warning(self, t('未能停用 Mod'), result)
+        show_inline = getattr(self._dialog_parent(), "_prompt_system_confirm", None)
+        if callable(show_inline) and show_inline(
+                message, proceed, cancel,
+                confirm_label=t('停用并重试'), cancel_label=t('取消')):
             return
-        repair['disabled'].append(row['file'])
-        self._last_repair = {'id': server['id'], 'disabled': list(repair['disabled'])}
-        # Keep the old failed session out of polling while Java selection and
-        # the next host launch are asynchronous. Only the new session releases it.
-        repair['processing'] = True
-        self.log.appendPlainText('[AMCL 修复测试] ' + result)
-        self.task_status.setText(t('已停用一项，正在重新启动验证…'))
-        self._repair_update('已停用 ' + row['file'] + '，正在准备下一轮启动…')
-        QTimer.singleShot(0, lambda: self.launch() if self._repair is repair else None)
+        if task_question(self._dialog_parent(), t('服务端逐项修复'), message,
+                StandardButton.Yes | StandardButton.No,
+                StandardButton.Yes) != StandardButton.Yes:
+            cancel()
+            return
+        proceed()
 
     def start_repair_test(self, *, auto_exclude=False):
         server = self.selected()
         if not server or getattr(self, '_busy', False):
             return
         if self.is_running(server):
-            task_notice(self, t('服务端正在运行'), t('请先正常停止服务端，再开始修复测试。'))
+            task_notice(self._dialog_parent(), t('服务端正在运行'), t('请先正常停止服务端，再开始修复测试。'))
             return
         self._repair = {'id': server['id'], 'session': None,
                         'processing': False, 'attempted': set(), 'disabled': [],
@@ -366,39 +287,42 @@ class ServerCenter(QWidget):
     def select_package(self, package_path):
         self.refresh()
         target = str(Path(package_path).resolve())
-        for index in range(self.list.count()):
-            item = self.list.item(index)
-            server = item.data(Qt.ItemDataRole.UserRole)
+        for index, server in enumerate(self.servers):
             if str(Path(server['packagePath']).resolve()) == target:
-                self.list.setCurrentItem(item)
+                self._select_row(index)
                 return server
         raise ValueError('导入完成，但服务端列表中找不到测试实例。')
 
     def offer_test_instance_cleanup(self, server):
         """Delete only the explicitly confirmed, freshly imported test copy."""
-        if task_question(self, t('测试实例清理'),
-                t('测试已经结束。要删除这次创建的测试服务端实例吗？\n删除前会先正常停服，必要时结束残留进程，再直接删除测试实例。\n原始导出 ZIP 不受影响。'),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.Yes, yes_text='删除测试实例', no_text='保留实例') != QMessageBox.StandardButton.Yes:
-            return
-        try:
-            root = Path(paths.GAME_DIR, 'servers').resolve(strict=True)
-            folder = Path(server['packagePath']).resolve(strict=True)
-            if (folder.parent != root or folder.name != server['id']
-                    or not folder.name.startswith('server-') or folder.is_symlink()):
-                raise ValueError('测试实例路径不在预期的服务端目录中。')
-            if self.is_running(server):
-                try:
-                    send_server_command(server['path'], 'stop')
-                except (OSError, ValueError, RuntimeError):
+        prompt = t('测试已经结束。要删除这次创建的测试服务端实例吗？\n删除前会先正常停服，必要时结束残留进程，再直接删除测试实例。\n原始导出 ZIP 不受影响。')
+        def proceed():
+            try:
+                root = Path(paths.GAME_DIR, 'servers').resolve(strict=True)
+                folder = Path(server['packagePath']).resolve(strict=True)
+                if (folder.parent != root or folder.name != server['id']
+                        or not folder.name.startswith('server-') or folder.is_symlink()):
+                    raise ValueError('测试实例路径不在预期的服务端目录中。')
+                if self.is_running(server):
+                    try:
+                        send_server_command(server['path'], 'stop')
+                    except (OSError, ValueError, RuntimeError):
+                        self._delete_test_after_stop(server, folder)
+                        return
+                    self._set_task_status(t('已发送 stop，等待测试服务端保存世界后删除…'))
+                    self._wait_test_stop(server, folder, 0)
+                else:
                     self._delete_test_after_stop(server, folder)
-                    return
-                self.task_status.setText(t('已发送 stop，等待测试服务端保存世界后删除…'))
-                self._wait_test_stop(server, folder, 0)
-            else:
-                self._delete_test_after_stop(server, folder)
-        except (OSError, ValueError, RuntimeError) as exc:
-            inline_warning(self, t('未删除测试实例'), str(exc))
+            except (OSError, ValueError, RuntimeError) as exc:
+                inline_warning(self._dialog_parent(), t('未删除测试实例'), str(exc))
+        show_inline = getattr(self._dialog_parent(), "_confirm_server_runtime_action", None)
+        if callable(show_inline) and show_inline(prompt, proceed, t('删除测试实例')):
+            return
+        if task_question(self._dialog_parent(), t('测试实例清理'), prompt,
+                StandardButton.Yes | StandardButton.No,
+                StandardButton.Yes, yes_text='删除测试实例', no_text='保留实例') != StandardButton.Yes:
+            return
+        proceed()
 
     def _wait_test_stop(self, server, folder, retries):
         if self.is_running(server):
@@ -416,7 +340,7 @@ class ServerCenter(QWidget):
 
     def _test_instance_deleted(self):
         self.refresh()
-        self.task_status.setText(t('测试实例已删除，导出的压缩包已保留。'))
+        self._set_task_status(t('测试实例已删除，导出的压缩包已保留。'))
 
     @staticmethod
     def _delete_test_instance(server, folder):
@@ -490,32 +414,37 @@ class ServerCenter(QWidget):
         previous = self._last_repair
         if (not server or not previous or server['id'] != previous['id']
                 or not previous['disabled']):
-            task_notice(self, t('没有可恢复的修改'),
+            task_notice(self._dialog_parent(), t('没有可恢复的修改'),
                                     t('本次启动器会话还没有为这个服务端停用 Mod。'))
             return
         if self.is_running(server):
-            inline_notice(self, t('请先停止服务端'), t('服务端运行期间不能恢复 Mod。'))
+            inline_notice(self._dialog_parent(), t('请先停止服务端'), t('服务端运行期间不能恢复 Mod。'))
             return
         names = '\n'.join(previous['disabled'])
-        if task_question(self, t('恢复本次测试的 Mod'),
-                t('将重新启用以下 Mod：\n{v0}\n\n恢复后建议重新启动验证。继续？').format(v0=(names)),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.Yes) != QMessageBox.StandardButton.Yes:
-            return
-        from launcher_app.ai.agent_tools import set_server_mod_enabled
-        failed = []
-        for name in list(previous['disabled']):
-            result = set_server_mod_enabled(server['id'], name, True,
-                                            game_dir=paths.GAME_DIR)
-            self.log.appendPlainText('[AMCL 修复测试] ' + result)
-            if result.startswith(('已启用', '无需修改')):
-                previous['disabled'].remove(name)
+        prompt = t('将重新启用以下 Mod：\n{v0}\n\n恢复后建议重新启动验证。继续？').format(v0=(names))
+        def proceed():
+            from launcher_app.ai.agent_tools import set_server_mod_enabled
+            failed = []
+            for name in list(previous['disabled']):
+                result = set_server_mod_enabled(server['id'], name, True,
+                                                game_dir=paths.GAME_DIR)
+                self.log.appendPlainText('[AMCL 修复测试] ' + result)
+                if result.startswith(('已启用', '无需修改')):
+                    previous['disabled'].remove(name)
+                else:
+                    failed.append(name)
+            if failed:
+                task_warning(self._dialog_parent(), t('部分 Mod 未恢复'), t('请检查日志：') + '、'.join(failed))
             else:
-                failed.append(name)
-        if failed:
-            task_warning(self, t('部分 Mod 未恢复'), t('请检查日志：') + '、'.join(failed))
-        else:
-            self.task_status.setText(t('本次测试停用的 Mod 已恢复。'))
+                self._set_task_status(t('本次测试停用的 Mod 已恢复。'))
+        show_inline = getattr(self._dialog_parent(), "_confirm_server_runtime_action", None)
+        if callable(show_inline) and show_inline(prompt, proceed, t('恢复 Mod')):
+            return
+        if task_question(self._dialog_parent(), t('恢复本次测试的 Mod'), prompt,
+                StandardButton.Yes | StandardButton.No,
+                StandardButton.Yes) != StandardButton.Yes:
+            return
+        proceed()
 
     def _read_session_log(self):
         if not self._log_path:
@@ -543,13 +472,11 @@ class ServerCenter(QWidget):
                         or 'Failed to start server' in marker)
                     repair['logTail'] = marker[-160:]
                 self.log.appendPlainText(chunk.rstrip())
-                if not self.log.search_active:
-                    self.log.verticalScrollBar().setValue(self.log.verticalScrollBar().maximum())
         except OSError as exc:
-            self.task_status.setText(t('读取服务端日志失败：{v0}').format(v0=(exc)))
+            self._set_task_status(t('读取服务端日志失败：{v0}').format(v0=(exc)))
 
     def send_command(self):
-        command = self.command_input.text().strip()
+        command = self.command_form.property("command").strip()
         server = self.selected()
         if not command or not server:
             return
@@ -557,91 +484,119 @@ class ServerCenter(QWidget):
             send_server_command(server['path'], command)
         except (OSError, ValueError, RuntimeError) as exc:
             self._set_running_state(False)
-            inline_warning(self, t('指令没有发出'), str(exc))
+            inline_warning(self._dialog_parent(), t('指令没有发出'), str(exc))
             return
         self.log.appendPlainText(f'> {command}')
-        self.command_input.clear()
+        self.command_form.setProperty("command", "")
 
     def export_runtime(self):
         server = self.selected()
         if not server or getattr(self, '_busy', False):
             return
         if self.is_running(server):
-            inline_notice(self, t('请先停止服务端'), t('停止后再导出，避免文件在导出过程中变化。'))
+            inline_notice(self._dialog_parent(), t('请先停止服务端'), t('停止后再导出，避免文件在导出过程中变化。'))
             return
-        if task_question(self, t('导出运行库和 Mod'),
-                t('将导出运行库、Mod 和 amcl-server-pack.json。\n\n不包含配置、世界、白名单、日志、server.properties、EULA 或客户端文件。\n这不是完整整合包备份；依赖自定义配置的包还需人工整理配置后才能分发。继续？'),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.Yes) != QMessageBox.StandardButton.Yes:
+        prompt = t('将导出运行库、Mod 和 amcl-server-pack.json。\n\n不包含配置、世界、白名单、日志、server.properties、EULA 或客户端文件。\n这不是完整整合包备份；依赖自定义配置的包还需人工整理配置后才能分发。继续？')
+        def proceed():
+            from launcher_app.ui.export_destination_ui import choose_zip_destination
+            destination = choose_zip_destination(
+                self._dialog_parent(), '导出服务端运行包', Path(paths.GAME_DIR, 'exports'),
+                f"{server.get('id') or 'amcl-server'}-runtime.zip")
+            if not destination:
+                return
+            from launcher_app.servers.server_export import export_runtime_pack
+            self._run(lambda _: export_runtime_pack(server['path'], destination),
+                      lambda path: self.log.appendPlainText(f'运行包已导出（不含配置和世界）：{path}'))
+        show_inline = getattr(self._dialog_parent(), "_confirm_server_runtime_action", None)
+        if callable(show_inline) and show_inline(prompt, proceed):
             return
-        from launcher_app.ui.export_destination_ui import choose_zip_destination
-        destination = choose_zip_destination(
-            self, '导出服务端运行包', Path(paths.GAME_DIR, 'exports'),
-            f"{server.get('id') or 'amcl-server'}-runtime.zip")
-        if not destination:
+        if task_question(self._dialog_parent(), t('导出运行库和 Mod'), prompt,
+                StandardButton.Yes | StandardButton.No,
+                StandardButton.Yes) != StandardButton.Yes:
             return
-        from launcher_app.servers.server_export import export_runtime_pack
-        self._run(lambda _: export_runtime_pack(server['path'], destination),
-                  lambda path: self.log.appendPlainText(f'运行包已导出（不含配置和世界）：{path}'))
+        proceed()
 
     def install_runtime(self):
         server = self.selected()
         if not server or getattr(self, '_busy', False):
             return
         if self.is_running(server):
-            inline_notice(self, t('请先停止服务端'), t('运行期间不能补全运行库。'))
+            inline_notice(self._dialog_parent(), t('请先停止服务端'), t('运行期间不能补全运行库。'))
             return
         raw_report = server['report']
         from launcher_app.servers.server_install import inferred_runtime_identity
         report = inferred_runtime_identity(raw_report)
-        loader = report['loader']
-        mc = report['minecraftVersion']
-        version = report['loaderVersion']
+        self._continue_install_runtime(
+            server, report, report['loader'], report['minecraftVersion'], report['loaderVersion'])
+
+    def _prompt_runtime_text(self, prompt, callback):
+        inline = getattr(self._dialog_parent(), "_prompt_server_runtime_text", None)
+        if callable(inline) and inline(prompt, '', callback):
+            return
+        value, ok = ask_text(self._dialog_parent(), t('补全运行库 · 信息待确认'), prompt)
+        callback(value.strip() if ok else None)
+
+    def _prompt_runtime_choice(self, prompt, options, callback):
+        inline = getattr(self._dialog_parent(), "_prompt_server_runtime_choice", None)
+        if callable(inline) and inline(prompt, options, callback):
+            return
+        value, ok = choose_item(self._dialog_parent(), t('补全运行库 · 信息待确认'), prompt, options)
+        callback(value if ok else None)
+
+    def _continue_install_runtime(self, server, report, loader, mc, version):
         # Reliable scan results should not make the user repeat three choices.
         # Ask only for fields that could not be derived from the package.
         if loader not in ('forge', 'neoforge', 'fabric'):
-            loader, ok = QInputDialog.getItem(
-                self, t('补全运行库 · 信息待确认'), t('无法自动确认加载器，请选择：'),
-                ['forge', 'neoforge', 'fabric'], 0, False)
-            if not ok:
-                return
+            def got_loader(value):
+                if value is None:
+                    return
+                self._continue_install_runtime(server, report, value, mc, version)
+            self._prompt_runtime_choice(
+                t('无法自动确认加载器，请选择：'), ['forge', 'neoforge', 'fabric'], got_loader)
+            return
         if not mc:
-            mc, ok = QInputDialog.getText(
-                self, t('补全运行库 · 信息待确认'), t('Minecraft 版本：'))
-            if not ok:
-                return
-            mc = mc.strip()
+            def got_mc(value):
+                if not value:
+                    return
+                self._continue_install_runtime(server, report, loader, value.strip(), version)
+            self._prompt_runtime_text(t('Minecraft 版本：'), got_mc)
+            return
         if not version:
-            version, ok = QInputDialog.getText(
-                self, t('补全运行库 · 信息待确认'),
-                t('加载器版本（例如 Forge 43.3.8）：'))
-            if not ok:
-                return
-            version = version.strip()
+            def got_version(value):
+                if not value:
+                    return
+                self._continue_install_runtime(server, report, loader, mc, value.strip())
+            self._prompt_runtime_text(t('加载器版本（例如 Forge 43.3.8）：'), got_version)
+            return
         from launcher_app.servers.server_install import installer_source, install_server_runtime
         try:
             source = installer_source(loader, mc, version)
         except ValueError as exc:
-            inline_warning(self, t('版本填写有误'), str(exc))
+            inline_warning(self._dialog_parent(), t('版本填写有误'), str(exc))
             return
-        if task_question(self, t('确认补全服务端'),
-                t('MC {v0} / {v1} {v2}\n来源：{v3}\n\nAMCL 将自动选择兼容 Java；本机没有时会下载启动器管理的运行时。\n随后下载、校验并运行官方安装器，只补缺失运行库。\n不会执行包内脚本，不覆盖已有不同内容，不修改世界和配置。继续？').format(v0=(mc), v1=(loader), v2=(version), v3=(source)),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.Yes) != QMessageBox.StandardButton.Yes:
+        prompt = t('MC {v0} / {v1} {v2}\n来源：{v3}\n\nAMCL 将自动选择兼容 Java；本机没有时会下载启动器管理的运行时。\n随后下载、校验并运行官方安装器，只补缺失运行库。\n不会执行包内脚本，不覆盖已有不同内容，不修改世界和配置。继续？').format(v0=(mc), v1=(loader), v2=(version), v3=(source))
+        def proceed():
+            def install(task):
+                from settings import load_settings
+                java, java_result = select_server_java(
+                    {'minecraftVersion': mc, 'requiredJava': report.get('requiredJava')},
+                    report, load_settings(), paths.RUNTIME_DIR,
+                    status_callback=task.report_status,
+                    progress_callback=task.report_progress)
+                plan = install_server_runtime(
+                    server['path'], loader, mc, version, java, task.report_status)
+                return plan, java_result[0]
+            self._run(install,
+                      lambda result: self.log.appendPlainText(
+                          f"运行库补全完成（自动使用 Java {result[1]}），可点击启动：{result[0]['entry']}"))
+        show_inline = getattr(self._dialog_parent(), "_confirm_server_runtime_action", None)
+        if callable(show_inline) and show_inline(prompt, proceed):
             return
-        def install(task):
-            from settings import load_settings
-            java, java_result = select_server_java(
-                {'minecraftVersion': mc, 'requiredJava': report.get('requiredJava')},
-                report, load_settings(), paths.RUNTIME_DIR,
-                status_callback=task.report_status,
-                progress_callback=task.report_progress)
-            plan = install_server_runtime(
-                server['path'], loader, mc, version, java, task.report_status)
-            return plan, java_result[0]
-        self._run(install,
-                  lambda result: self.log.appendPlainText(
-                      f"运行库补全完成（自动使用 Java {result[1]}），可点击启动：{result[0]['entry']}"))
+        if task_question(self._dialog_parent(), t('确认补全服务端'), prompt,
+                StandardButton.Yes | StandardButton.No,
+                StandardButton.Yes) != StandardButton.Yes:
+            return
+        proceed()
 
     def show_mods(self):
         server = self.selected()
@@ -659,16 +614,9 @@ class ServerCenter(QWidget):
                 lines.append(f"{info.get('name', file.name)} — {labels[info.get('environment', 'unknown')]}\n{file.name}")
             return '\n\n'.join(lines) or '没有找到 Mod。'
         def display(text):
-            dialog = QDialog(self)
-            dialog.setWindowTitle(t('服务端 Mod · 适用端'))
+            dialog = ServerDocumentDialog(t('服务端 Mod · 适用端'), text, self._dialog_parent(),
+                intro=t('未知不代表不兼容；双端可加载不代表玩家必须安装。不会自动删除 Mod。'))
             dialog.resize(680, 460)
-            layout = QVBoxLayout(dialog)
-            hint = QLabel(t('未知不代表不兼容；双端可加载不代表玩家必须安装。不会自动删除 Mod。'))
-            hint.setWordWrap(True)
-            layout.addWidget(hint)
-            body = QPlainTextEdit(text)
-            body.setReadOnly(True)
-            layout.addWidget(body)
             dialog.exec()
         self._run(scan, display)
 
@@ -680,26 +628,13 @@ class ServerCenter(QWidget):
         try:
             report = read_candidate_report(server)
         except (OSError, ValueError, TypeError) as exc:
-            inline_warning(self, t('无法读取审核报告'), str(exc))
+            inline_warning(self._dialog_parent(), t('无法读取审核报告'), str(exc))
             return
         if not report:
-            inline_notice(self, t('没有候选报告'), t('这个服务端不是由自动转换流程生成的。'))
+            inline_notice(self._dialog_parent(), t('没有候选报告'), t('这个服务端不是由自动转换流程生成的。'))
             return
         from launcher_app.servers.server_pack_report import report_text
-        dialog = QDialog(self)
-        dialog.setWindowTitle(t('候选服务端审核报告'))
-        dialog.resize(760, 620)
-        layout = QVBoxLayout(dialog)
-        text = QPlainTextEdit()
-        text.setReadOnly(True)
-        text.setPlainText(report_text(report))
-        layout.addWidget(text, 1)
-        close = QPushButton(t('关闭'))
-        close.clicked.connect(dialog.accept)
-        row = QHBoxLayout()
-        row.addStretch()
-        row.addWidget(close)
-        layout.addLayout(row)
+        dialog = ServerDocumentDialog(t('候选服务端审核报告'), report_text(report), self._dialog_parent())
         dialog.exec()
 
     def open_folder(self):
@@ -707,10 +642,10 @@ class ServerCenter(QWidget):
         if server:
             folder = Path(server['path'])
             if not folder.is_dir():
-                inline_warning(self, t('无法打开服务端文件夹'), t('服务端目录不存在，请刷新列表后重试。'))
+                inline_warning(self._dialog_parent(), t('无法打开服务端文件夹'), t('服务端目录不存在，请刷新列表后重试。'))
                 return
             if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
-                inline_warning(self, t('无法打开服务端文件夹'), str(folder))
+                inline_warning(self._dialog_parent(), t('无法打开服务端文件夹'), str(folder))
 
     def choose_launch_jar(self):
         server = self.selected()
@@ -718,17 +653,18 @@ class ServerCenter(QWidget):
             return
         current = server.get('launchJar')
         start = str(Path(server['path'], current)) if current else server['path']
-        path, _ = QFileDialog.getOpenFileName(
-            self, t('选择服务端启动 JAR（取消则不更改）'), start, 'Java Archive (*.jar)')
+        from launcher_app.ui.file_picker import pick_file
+        path = pick_file(
+            self._dialog_parent(), t('选择服务端启动 JAR（取消则不更改）'), start, 'Java Archive (*.jar)')
         if not path:
             return
         try:
             from launcher_app.servers.server_packs import set_server_launch_jar
             relative = set_server_launch_jar(server, path)
         except (OSError, ValueError, TypeError) as exc:
-            inline_warning(self, t('无法使用这个 JAR'), str(exc))
+            inline_warning(self._dialog_parent(), t('无法使用这个 JAR'), str(exc))
             return
-        self.task_status.setText(t('启动入口已设为：{v0}').format(v0=(relative)))
+        self._set_task_status(t('启动入口已设为：{v0}').format(v0=(relative)))
         self.log.appendPlainText(f'启动入口已设为：{relative}')
         self.selection_changed.emit(server)
 
@@ -740,25 +676,26 @@ class ServerCenter(QWidget):
             from launcher_app.servers.server_packs import set_server_launch_jar
             set_server_launch_jar(server, None)
         except (OSError, ValueError, TypeError) as exc:
-            inline_warning(self, t('无法恢复自动识别'), str(exc))
+            inline_warning(self._dialog_parent(), t('无法恢复自动识别'), str(exc))
             return
-        self.task_status.setText(t('已恢复自动识别 Forge / NeoForge / Fabric 启动入口。'))
+        self._set_task_status(t('已恢复自动识别 Forge / NeoForge / Fabric 启动入口。'))
         self.selection_changed.emit(server)
 
     def choose_import(self):
-        window = self.window()
+        window = self._dialog_parent().window()
         skill_manager = getattr(window, 'skill_mgr', None)
         if skill_manager is not None and skill_manager.is_enabled('smart_import'):
             from launcher_app.ui.smart_import_ui import start_smart_import
             start_smart_import(window)
             return
-        path, _ = QFileDialog.getOpenFileName(self, t('选择服务端压缩包'), '', 'ZIP (*.zip)')
+        from launcher_app.ui.file_picker import pick_file
+        path = pick_file(self._dialog_parent(), t('选择服务端压缩包'), '', 'ZIP (*.zip)')
         if path:
             self.scan_import(path)
 
     def scan_import(self, path):
         if getattr(self, '_busy', False):
-            task_notice(self, t('正在处理服务端任务'), t('请等待当前任务结束后，再拖入下一个服务端包。'))
+            task_notice(self._dialog_parent(), t('正在处理服务端任务'), t('请等待当前任务结束后，再拖入下一个服务端包。'))
             return
         game_dir = paths.GAME_DIR
         self._run(lambda task: inspect_archive(path, status_callback=task.report_status,
@@ -774,12 +711,13 @@ class ServerCenter(QWidget):
         originating_repair = self._repair
         self._busy = True
         self.import_btn.setEnabled(False)
-        self.task_status.setText(label)
-        self.task_progress.setRange(0, 0)
-        self.task_progress.show()
+        self._set_task_status(label)
+        self.task_form.setProperty("total", 0)
+        self.task_form.setProperty("done", 0)
+        self.task_form.setProperty("busy", True)
         self.log.appendPlainText(label)
-        task = BackgroundTask(work, self)
-        hub = task_center_for(self)
+        task = BackgroundTask(work, self._dialog_parent())
+        hub = task_center_for(self._dialog_parent())
         if hub:
             task_id = getattr(self, '_status_task_id', None)
             if not task_id:
@@ -793,25 +731,24 @@ class ServerCenter(QWidget):
             hub.attach_background(task, task_id, finish=not getattr(self, '_status_managed_workflow', False))
             hub.update_task(task_id, message=label)
         task.status.connect(self.log.appendPlainText)
-        task.status.connect(self.task_status.setText)
+        task.status.connect(self._set_task_status)
         task.status.connect(self._repair_update)
         self._repair_update(label)
         def update_progress(value, total):
-            self.task_progress.setRange(0, total)
-            self.task_progress.setValue(value)
+            self.task_form.setProperty("total", total)
+            self.task_form.setProperty("done", value)
         task.progress.connect(update_progress)
         def finish(message):
             self._busy = False
             self.import_btn.setEnabled(True)
-            self.task_status.setText(message)
-            self.task_progress.setRange(0, 1000)
-            self.task_progress.hide()
+            self._set_task_status(message)
+            self.task_form.setProperty("busy", False)
             self.log.appendPlainText(message)
         def failure(message):
             if self._repair:
                 self._finish_repair('failed')
             finish('处理失败：' + message)
-            task_warning(self, t('服务端任务失败'), message)
+            task_warning(self._dialog_parent(), t('服务端任务失败'), message)
         def success(result):
             finish('当前处理步骤已完成。')
             if originating_repair is not None and self._repair is not originating_repair:
@@ -832,7 +769,7 @@ class ServerCenter(QWidget):
         task.start()
 
     def _preview(self, path, game_dir, report):
-        self.task_status.setText(t('扫描完成，等待确认导入。'))
+        self._set_task_status(t('扫描完成，等待确认导入。'))
         self.log.appendPlainText('扫描完成，等待确认导入。')
         message = (f"文件：{report['fileCount']} 个，展开约 {report['expandedBytes'] / 1024**2:.1f} MiB\n"
                    f"根目录：{report['packageRoot'] or '(压缩包根部)'}\n"
@@ -849,20 +786,25 @@ class ServerCenter(QWidget):
         elif report.get('contentProfile') == 'server-content':
             message = ('注意：这是从客户端导出的服务端内容包，不含服务端运行库。\n'
                        '导入后需补全运行库并检查 Mod 兼容性；清单中的版本仅供确认。\n\n' + message)
-        if task_question(self, t('确认导入服务端'), message,
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.Yes) != QMessageBox.StandardButton.Yes:
-            self.task_status.setText(t('已取消导入，未添加服务端。'))
-            self.log.appendPlainText('已取消导入，未添加服务端。')
-            return
         def imported(folder):
-            self.task_status.setText(t('服务端导入完成。'))
+            self._set_task_status(t('服务端导入完成。'))
             self.log.appendPlainText(f'导入完成：{folder}')
             self.refresh()
-        self._run(lambda task: import_server_pack(path, game_dir, report['sha256'],
-                      status_callback=task.report_status,
-                      progress_callback=lambda done, total: self._report_progress(task, done, total)),
-                  imported, '正在导入服务端…')
+        def proceed():
+            self._run(lambda task: import_server_pack(path, game_dir, report['sha256'],
+                          status_callback=task.report_status,
+                          progress_callback=lambda done, total: self._report_progress(task, done, total)),
+                      imported, '正在导入服务端…')
+        show_inline = getattr(self._dialog_parent(), "_confirm_server_runtime_action", None)
+        if callable(show_inline) and show_inline(message, proceed, t('导入服务端')):
+            return
+        if task_question(self._dialog_parent(), t('确认导入服务端'), message,
+                StandardButton.Yes | StandardButton.No,
+                StandardButton.Yes) != StandardButton.Yes:
+            self._set_task_status(t('已取消导入，未添加服务端。'))
+            self.log.appendPlainText('已取消导入，未添加服务端。')
+            return
+        proceed()
 
     def launch(self):
         if getattr(self, '_busy', False) or getattr(self, '_awaiting_launch_confirmation', False):
@@ -871,7 +813,7 @@ class ServerCenter(QWidget):
         if not server:
             return
         if self.is_running(server):
-            inline_notice(self, t('服务端'), t('已有服务端在运行，请先停止。'))
+            inline_notice(self._dialog_parent(), t('服务端'), t('已有服务端在运行，请先停止。'))
             return
         root = Path(server['path'])
         try:
@@ -879,7 +821,7 @@ class ServerCenter(QWidget):
             accepted = eula_accepted(root)
         except (ValueError, OSError) as exc:
             self._finish_repair('failed')
-            inline_warning(self, t('服务端尚不能启动'), str(exc))
+            inline_warning(self._dialog_parent(), t('服务端尚不能启动'), str(exc))
             return
         if not accepted:
             self._run(
@@ -890,10 +832,10 @@ class ServerCenter(QWidget):
         self._prepare_launch(server, root, plan)
 
     def _show_eula(self, server, root, plan, payload):
-        dialog = MinecraftEulaDialog(payload, self)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
+        dialog = MinecraftEulaDialog(payload, self._dialog_parent())
+        if dialog.exec() != 1:
             self._finish_repair('cancelled')
-            self.task_status.setText(t('未同意 EULA，服务端没有启动。'))
+            self._set_task_status(t('未同意 EULA，服务端没有启动。'))
             return
         try:
             if build_launch_plan(root, selected_jar=server.get('launchJar')) != plan:
@@ -901,10 +843,10 @@ class ServerCenter(QWidget):
             accept_minecraft_eula(root)
         except (OSError, ValueError) as exc:
             self._finish_repair('failed')
-            task_warning(self, t('无法保存 EULA 选择'), str(exc))
+            task_warning(self._dialog_parent(), t('无法保存 EULA 选择'), str(exc))
             return
         self.log.appendPlainText('你已明确同意 Minecraft EULA；已为当前服务端写入 eula=true。')
-        self.task_status.setText(t('EULA 已同意，正在准备启动。'))
+        self._set_task_status(t('EULA 已同意，正在准备启动。'))
         self._prepare_launch(server, root, plan)
 
     def _prepare_launch(self, server, root, plan):
@@ -923,37 +865,53 @@ class ServerCenter(QWidget):
         major, error = result
         if error or not major:
             self._finish_repair('failed')
-            task_warning(self, t('Java 无法使用'), error or t('无法识别 Java 版本'))
+            task_warning(self._dialog_parent(), t('Java 无法使用'), error or t('无法识别 Java 版本'))
             return
         mc = plan.get('minecraftVersion') or server['report'].get('minecraftVersion')
         warning = minecraft_java_warning(mc, major) if mc else '无法确认 MC 版本，请自行核对 Java 兼容性。'
         required = plan.get('requiredJava') or server['report'].get('requiredJava')
         if required and major < required:
             self._finish_repair('failed')
-            task_warning(self, t('Java 版本过低'), t('需要至少 Java {v0}，当前是 Java {v1}。').format(v0=(required), v1=(major)))
+            task_warning(self._dialog_parent(), t('Java 版本过低'), t('需要至少 Java {v0}，当前是 Java {v1}。').format(v0=(required), v1=(major)))
             return
         trust_key = (str(root.resolve()), str(java), tuple(plan['arguments']))
         trusted = getattr(self, '_trusted_server_launches', set())
         if trust_key not in trusted:
+            prompt = t('入口：{v0}\nJava：{v1}\n{v2}\n将执行服务端及包内 Mod，请仅运行可信来源的包。继续？').format(v0=(plan['entry']), v1=(major), v2=(warning))
             self._awaiting_launch_confirmation = True
+            def confirm():
+                self._awaiting_launch_confirmation = False
+                trusted.add(trust_key)
+                self._trusted_server_launches = trusted
+                self._start_server_launch(server, root, plan, java)
+            def cancel():
+                self._awaiting_launch_confirmation = False
+                self._finish_repair('cancelled')
+            show_inline = getattr(self._dialog_parent(), "_prompt_system_confirm", None)
+            if callable(show_inline) and show_inline(
+                    prompt, confirm, cancel,
+                    confirm_label=t('继续启动'), cancel_label=t('取消启动')):
+                return
             try:
-                choice = task_question(self, t('启动服务端'),
-                    t('入口：{v0}\nJava：{v1}\n{v2}\n将执行服务端及包内 Mod，请仅运行可信来源的包。继续？').format(v0=(plan['entry']), v1=(major), v2=(warning)),
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    QMessageBox.StandardButton.Yes, yes_text='继续启动', no_text='取消启动')
+                choice = task_question(self._dialog_parent(), t('启动服务端'), prompt,
+                    StandardButton.Yes | StandardButton.No,
+                    StandardButton.Yes, yes_text='继续启动', no_text='取消启动')
             finally:
                 self._awaiting_launch_confirmation = False
-            if choice != QMessageBox.StandardButton.Yes:
+            if choice != StandardButton.Yes:
                 self._finish_repair('cancelled')
                 return
             trusted.add(trust_key)
             self._trusted_server_launches = trusted
+        self._start_server_launch(server, root, plan, java)
+
+    def _start_server_launch(self, server, root, plan, java):
         try:
             if build_launch_plan(root, selected_jar=server.get('launchJar')) != plan or not eula_accepted(root):
                 raise ValueError('启动配置在确认期间发生变化，请重新启动。')
         except (ValueError, OSError) as exc:
             self._finish_repair('failed')
-            task_warning(self, t('启动配置变化'), str(exc))
+            task_warning(self._dialog_parent(), t('启动配置变化'), str(exc))
             return
         self._run(
             lambda task: start_managed_server(root, java, plan['arguments']),
@@ -974,7 +932,7 @@ class ServerCenter(QWidget):
         self.log.appendPlainText(
             f"服务端已交给后台托管（PID {state.get('pid')}）；关闭 AMCL 不会停止服务端。")
 
-    def force_stop(self):
+    def force_stop(self, confirmed=False):
         server = self.selected()
         if not server:
             return
@@ -982,11 +940,15 @@ class ServerCenter(QWidget):
         if not state or not state.get('running'):
             self._poll_session()
             return
-        if action_question(self, t('确认强制结束服务端'),
-                t('将强制结束「{v0}」（PID {v1}）。\n这不会正常保存世界，可能丢失未保存的内容。确定继续？').format(v0=(server['name']), v1=(state.get('pid'))),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.Yes, kind='warning') != QMessageBox.StandardButton.Yes:
-            return
+        if not confirmed:
+            show_inline = getattr(self._dialog_parent(), "_confirm_server_force_stop", None)
+            if callable(show_inline) and show_inline(server, state):
+                return
+            if action_question(self._dialog_parent(), t('确认强制结束服务端'),
+                    t('将强制结束「{v0}」（PID {v1}）。\n这不会正常保存世界，可能丢失未保存的内容。确定继续？').format(v0=(server['name']), v1=(state.get('pid'))),
+                    StandardButton.Yes | StandardButton.No,
+                    StandardButton.Yes, kind='warning') != StandardButton.Yes:
+                return
         self._finish_repair('cancelled')
         from launcher_app.servers.server_host_client import force_stop_server
         def done(_result):
@@ -1004,4 +966,4 @@ class ServerCenter(QWidget):
             send_server_command(server['path'], 'stop')
             self.log.appendPlainText('> stop\n已发送安全停止指令，等待保存世界并退出。')
         except (OSError, ValueError, RuntimeError) as exc:
-            inline_warning(self, t('无法停止服务端'), str(exc))
+            inline_warning(self._dialog_parent(), t('无法停止服务端'), str(exc))

@@ -25,7 +25,7 @@ class SmartImportTests(unittest.TestCase):
         }
         dialog = SmartImportPreview(report)
         self.assertEqual(dialog.selection()['selected'], [])
-        dialog.override_boxes['unknown'].setCurrentIndex(1)
+        dialog.form.choose.emit('unknown', 'client')
         selection = dialog.selection()
         self.assertEqual(selection['selected'], ['unknown'])
         self.assertEqual(selection['type_overrides'], {'unknown': 'client'})

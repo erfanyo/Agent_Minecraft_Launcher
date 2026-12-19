@@ -1,12 +1,10 @@
 """Restore unfinished imports into the status ball without dismiss-on-close."""
 import hashlib
 from pathlib import Path
-from PySide6.QtCore import QObject, QTimer, Qt
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QPushButton, QMessageBox
+from PySide6.QtCore import QObject, QTimer
 from launcher_app.core.background_tasks import BackgroundTask
 from launcher_app.core.i18n import t
 from launcher_app.resources import import_recovery as recovery
-from launcher_app.ui.ui_style import set_style, current_color, text_color, card_btn_style
 
 
 class ImportRecoveryController(QObject):
@@ -41,35 +39,17 @@ class ImportRecoveryController(QObject):
             present.add(key)
             self.records[key] = record
             if key not in self.center.tasks:
-                page = QWidget()
-                page.setObjectName('import_recovery_page')
-                set_style(page, lambda: f'QWidget#import_recovery_page {{ background:{current_color("bg0")}; color:{text_color()}; }}')
-                layout = QVBoxLayout(page)
-                label = QLabel(t('整合包导入未完成；关闭窗口不会清除此提醒。'))
-                label.setWordWrap(True)
-                layout.addWidget(label)
-                location = QLabel(record['instance'])
-                location.setWordWrap(True)
-                location.setTextFormat(Qt.TextFormat.PlainText)
-                layout.addWidget(location)
-                detail = QLabel()
-                detail.setWordWrap(True)
-                detail.setTextFormat(Qt.TextFormat.PlainText)
-                page._recovery_status = detail
-                layout.addWidget(detail)
-                retry = QPushButton(t('补齐文件并重试'))
-                retry.clicked.connect(lambda checked=False, k=key: self.resume(k))
-                ignore = QPushButton(t('手动忽略此提醒'))
-                set_style(retry, card_btn_style)
-                set_style(ignore, card_btn_style)
-                ignore.clicked.connect(lambda checked=False, k=key: self.ignore(k))
-                layout.addWidget(retry); layout.addWidget(ignore); layout.addStretch()
+                page = self.center.tabs.create_recovery(record['instance'])
+                page.retry.connect(lambda k=key: self.resume(k))
+                page.ignore.connect(lambda k=key: self.ignore(k))
                 self.center.begin_task(record['name'], task_id=key, page=page)
+            self.center.tasks[key].page.setProperty('actionable', True)
             self.center.update_task(key, state='incomplete')
         for key in list(self.records):
             if key not in present:
                 if key in self.retry_tasks and self.retry_tasks[key].is_running:
                     continue
+                self.center.tasks[key].page.setProperty('actionable', False)
                 self.center.finish_task(key, 'idle')
                 self.records.pop(key)
 
@@ -80,12 +60,11 @@ class ImportRecoveryController(QObject):
         try:
             recovery.ignore(record['instance'])
         except (OSError, ValueError) as error:
-            QMessageBox.warning(self.window, t('导入未完成'), str(error))
+            self.status(key, str(error))
             return
         self.center.finish_task(key, 'idle', t('已忽略提醒；实例仍未确认完整。'))
         self.status(key, t('已忽略提醒；实例仍未确认完整。'))
-        for button in self.center.tasks[key].page.findChildren(QPushButton):
-            button.setEnabled(False)
+        self.center.tasks[key].page.setProperty('actionable', False)
         # Do not leave the same import's transient download error pinning an X.
         marker = str(Path(record['instance'], '.amcl-cf-missing.json'))
         for other in self.center.tasks.values():
@@ -96,8 +75,8 @@ class ImportRecoveryController(QObject):
     def status(self, key, message):
         self.center.update_task(key, message=message)
         record = self.center.tasks.get(key)
-        if record and hasattr(record.page, '_recovery_status'):
-            record.page._recovery_status.setText(record.message)
+        if record:
+            record.page.setProperty('status', record.message)
 
     def resume(self, key):
         record = self.records.get(key)

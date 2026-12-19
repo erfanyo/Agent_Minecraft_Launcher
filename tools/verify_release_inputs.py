@@ -9,8 +9,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from os_platform.system import current_os_name  # noqa: E402
-from paths import runtime_llama_dir  # noqa: E402
-from tools import fetch_bridge_mod_jars, fetch_llamacpp  # noqa: E402
+from tools import fetch_bridge_mod_jars  # noqa: E402
 
 
 REQUIRED_MODULES = ("PySide6", "requests", "psutil", "cryptography", "webview", "PyInstaller")
@@ -26,11 +25,6 @@ def main() -> int:
     missing_modules = [name for name in REQUIRED_MODULES if importlib.util.find_spec(name) is None]
     if missing_modules:
         errors.append("缺少正式构建依赖：" + "、".join(missing_modules))
-
-    try:
-        fetch_llamacpp.verify_runtime(runtime_llama_dir(), current_os_name(), execute=True)
-    except Exception as exc:
-        errors.append(str(exc))
 
     bridge_dir = os.path.join(ROOT, "bridge-mod", "dist")
     errors.extend(fetch_bridge_mod_jars.verify_bundle(bridge_dir))
@@ -50,7 +44,7 @@ def main() -> int:
         for error in errors:
             print("- " + error, file=sys.stderr)
         return 1
-    print("RELEASE INPUTS OK: dependencies, llama.cpp, bridge-mod and notices verified")
+    print("RELEASE INPUTS OK: dependencies, bridge-mod and notices verified")
     return 0
 
 

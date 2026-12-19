@@ -5,7 +5,7 @@ Legacy IDs stay stable for saved configuration and existing AI tool names.
 from importlib import import_module
 
 FEATURE_IDS = ('browser_assistant', 'create_schematics', 'hotai_patches', 'kubejs_tools',
-               'lan_bridge', 'tacz_gunpacks', 'tlm_packs', 'ysm_skins')
+               'lan_bridge', 'mcp_server', 'tacz_gunpacks', 'tlm_packs', 'ysm_skins')
 _settings_pages = []
 
 

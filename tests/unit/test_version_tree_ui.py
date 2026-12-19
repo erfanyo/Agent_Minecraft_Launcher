@@ -3,19 +3,18 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication, QStyleOptionViewItem, QTreeWidget
+from PySide6.QtWidgets import QApplication
 
 from launcher_app.resources.download_tab import DownloadTab
-from launcher_app.ui.version_tree import VersionTreeDelegate, fill_version_tree
 
 
-class VersionTreeUiTests(unittest.TestCase):
+class InstallVersionPickerUiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
-    def test_major_versions_are_large_spanning_cards(self):
-        tree = QTreeWidget()
+    def test_quick_major_versions_expose_lazy_release_rows(self):
+        tab = DownloadTab(auto_load_versions=False)
         manifest = {
             "versions": [
                 {"id": "1.21.4", "type": "release",
@@ -24,48 +23,47 @@ class VersionTreeUiTests(unittest.TestCase):
                  "releaseTime": "2024-08-08T00:00:00+00:00"},
             ]
         }
-
-        fill_version_tree(tree, manifest)
-        root = tree.topLevelItem(0)
-
-        self.assertEqual(root.text(0), "1.21.xx")
-        self.assertFalse(root.isExpanded())
-        self.assertTrue(root.isFirstColumnSpanned())
-        self.assertIsInstance(tree.itemDelegate(), VersionTreeDelegate)
-        index = tree.indexFromItem(root)
-        root_height = tree.itemDelegate().sizeHint(QStyleOptionViewItem(), index).height()
-        leaf_height = tree.itemDelegate().sizeHint(
-            QStyleOptionViewItem(), tree.indexFromItem(root.child(0))).height()
-        self.assertGreaterEqual(root_height, 42)
-        self.assertGreaterEqual(leaf_height, 34)
+        tab._fill_tree(manifest)
+        rows = tab.version_tree.form.property('rows')
+        self.assertEqual(rows[0]['label'], '1.21.xx')
+        self.assertFalse(rows[0]['open'])
+        self.assertFalse(any(row['label'].startswith('1.21.4 ') for row in rows))
+        tab.version_tree.toggle(0)
+        rows = tab.version_tree.form.property('rows')
+        self.assertEqual(rows[1]['label'], '1.21.4  (release)')
+        self.assertEqual(rows[1]['month'], '2024-12')
+        self.assertEqual(rows[1]['depth'], 1)
+        tab.close()
 
     def test_download_version_list_hides_repeated_header(self):
         tab = DownloadTab(auto_load_versions=False)
-        self.assertTrue(tab.version_tree.isHeaderHidden())
+        self.assertEqual(tab.version_tree.form.objectName(), 'version_tree')
+        from PySide6.QtQuickWidgets import QQuickWidget
+        self.assertEqual(tab.findChildren(QQuickWidget), [])
 
     def test_loader_network_failure_keeps_card_available_for_retry(self):
         tab = DownloadTab(auto_load_versions=False)
         tab.mc = "1.21.1"
-        key, card, _arrow, _combo = next(
-            row for row in tab.loader_rows if row[0] == "neoforge")
-        tab._loader_checking.add((key, tab.mc))
-
-        tab._on_loader_availability_error(key, card, tab.mc, "offline")
-
-        self.assertTrue(card.isEnabled())
-        self.assertFalse(card.isHidden())
-        self.assertFalse((key, tab.mc) in tab._loader_checking)
-        self.assertNotIn(key, tab.loader_available)
+        jobs = []
+        tab._async = lambda *args: jobs.append(args)
+        tab._request_loader_versions('neoforge')
+        jobs.pop()[3]('offline')
+        self.assertIn(('1.21.1', 'neoforge'), tab._loader_failures)
+        tab.loader_form.expandLoader.emit('neoforge')
+        next(job for job in jobs if job[0][0] == 'loader')[2](['build1', 'build2'])
+        tab.loader_form.selectBuild.emit(1)
+        self.assertEqual(tab.state()['loader_version'], 'build2')
 
     def test_stale_loader_result_does_not_overwrite_new_minecraft_version(self):
         tab = DownloadTab(auto_load_versions=False)
-        tab.mc = "1.21.4"
-        key, card, _arrow, _combo = next(
-            row for row in tab.loader_rows if row[0] == "neoforge")
-
-        tab._on_loader_availability(key, ["21.1.250"], card, "1.21.1")
-
-        self.assertNotIn(key, tab.loader_available)
+        jobs = []
+        tab._async = lambda *args: jobs.append(args)
+        tab.mc = '1.21.1'
+        tab._request_loader_versions('neoforge')
+        tab.mc = '1.21.4'
+        jobs.pop()[2](['21.1.250'])
+        self.assertIsNone(tab.state()['loader_version'])
+        self.assertNotIn(('1.21.4', 'neoforge'), tab.loader_versions)
 
 
 if __name__ == "__main__":

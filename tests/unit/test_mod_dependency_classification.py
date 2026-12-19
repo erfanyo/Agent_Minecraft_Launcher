@@ -112,6 +112,37 @@ versionRange="[1.0.0,2.0)"
         self.assertEqual(graph.missing_deps(), [])
         self.assertEqual(graph.stats()['mods'], 1)
         self.assertEqual(graph.stats()['embedded'], 1)
+    def test_forge_112_mcmod_info_dependencies(self):
+        metadata = [{
+            'modid': 'legacy-main', 'name': 'Legacy Main', 'version': '1.0',
+            'useDependencyInformation': True,
+            'requiredMods': ['requiredlib', 'Forge'],
+            'dependencies': ['optionaladdon', 'required-after:requiredlib@[1.0,);'],
+        }]
+        with tempfile.TemporaryDirectory() as root:
+            with zipfile.ZipFile(Path(root, 'legacy.jar'), 'w') as archive:
+                archive.writestr('mcmod.info', json.dumps(metadata))
+            graph = md.build_graph(root)
+
+        edges = {(edge.source, edge.target): edge for edge in graph.edges}
+        self.assertEqual(set(edges), {('legacy-main', 'requiredlib'), ('legacy-main', 'optionaladdon')})
+        self.assertEqual(edges['legacy-main', 'requiredlib'].type, md.REQUIRED)
+        self.assertEqual(edges['legacy-main', 'requiredlib'].version_range, '[1.0,)')
+        self.assertEqual(edges['legacy-main', 'optionaladdon'].type, md.OPTIONAL)
+        self.assertTrue(graph.nodes['requiredlib'].missing)
+        self.assertFalse(graph.nodes['optionaladdon'].missing)
+
+    def test_mcmod_info_inactive_dependency_lists_do_not_create_warnings(self):
+        metadata = [{'modid': 'legacy-main', 'requiredMods': ['not-active'],
+                     'dependencies': ['also-not-active']}]
+        with tempfile.TemporaryDirectory() as root:
+            with zipfile.ZipFile(Path(root, 'legacy.jar'), 'w') as archive:
+                archive.writestr('mcmod.info', json.dumps(metadata))
+            graph = md.build_graph(root)
+
+        self.assertIn('legacy-main', graph.nodes)
+        self.assertEqual(graph.edges, [])
+        self.assertEqual(graph.missing_deps(), [])
 
 
 if __name__ == '__main__':

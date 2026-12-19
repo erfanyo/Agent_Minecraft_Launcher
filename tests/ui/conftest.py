@@ -100,11 +100,12 @@ def hub(qtbot, qapp):
     owner.show()
     ball.show()
     center = TaskCenter(ball, owner)
-    qtbot.addWidget(center.details)
-    qtbot.addWidget(center.card)
     ball.clicked.connect(center.present)
     yield center
     center.shutdown()
+    if center.details is not None:
+        center.details.deleteLater()
+    center.card.deleteLater()
     qapp.removeEventFilter(center)
     qapp.aboutToQuit.disconnect(center.shutdown)
     if getattr(qapp, '_amcl_task_center', None) is center:

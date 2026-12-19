@@ -39,7 +39,7 @@ class ErrorNavigationTests(unittest.TestCase):
         viewer = KubejsViewer(root)
         self.addCleanup(self._destroy, viewer)
         viewer.set_log(log)
-        viewer.errors_btn.setChecked(True)
+        viewer.scene.setProperty("errorsOpen", True)
         return viewer
 
     @staticmethod
@@ -55,19 +55,19 @@ class ErrorNavigationTests(unittest.TestCase):
     def test_errors_listed_from_log(self):
         with tempfile.TemporaryDirectory() as temp:
             viewer = self._viewer(_make_kubejs(temp))
-            self.assertEqual(viewer.errors_list.count(), 1)
-            self.assertIn('counter.js#501', viewer.errors_list.item(0).text())
-            self.assertIn('1 处', viewer.errors_summary.text())
+            self.assertEqual(len(viewer.errors), 1)
+            self.assertIn('counter.js#501', viewer.scene.property("errors")[0])
+            self.assertIn('1 处', viewer.scene.property("summary"))
 
     def test_selecting_error_jumps_and_highlights(self):
         """核心:点报错要跳到那一行,并且只高亮那一行。"""
         with tempfile.TemporaryDirectory() as temp:
             viewer = self._viewer(_make_kubejs(temp))
-            viewer.errors_list.setCurrentRow(0)
+            viewer.scene.showError.emit(0)
             QApplication.processEvents()
-            self.assertIn('501', viewer.view.toPlainText())
-            self.assertEqual(len(viewer.view.extraSelections()), 1)
-            self.assertIn('补丁', viewer.errors_hint.text())
+            self.assertIn('501', viewer.scene.property("sourceText"))
+            self.assertGreaterEqual(viewer.scene.property("mark"), 0)
+            self.assertIn('补丁', viewer.scene.property("hint"))
 
     def test_resolves_path_without_scripts_prefix(self):
         """日志里的路径不带 server_scripts 前缀,也要能找到文件。"""
@@ -86,24 +86,24 @@ class ErrorNavigationTests(unittest.TestCase):
             log = ("[10:00:00] [Server thread/ERROR] [KubeJS Server/]: "
                    "ghost/gone.js#7: Error in 'X': TypeError: boom\n")
             viewer = self._viewer(_make_kubejs(temp), log=log)
-            viewer.errors_list.setCurrentRow(0)
+            viewer.scene.showError.emit(0)
             QApplication.processEvents()
-            self.assertIn('找不到脚本文件', viewer.view.toPlainText())
+            self.assertIn('找不到脚本文件', viewer.scene.property("sourceText"))
 
     def test_panel_hidden_until_toggled(self):
         with tempfile.TemporaryDirectory() as temp:
             viewer = KubejsViewer(_make_kubejs(temp))
             self.addCleanup(self._destroy, viewer)
             viewer.set_log(LOG)
-            self.assertTrue(viewer.errors_panel.isHidden())
-            viewer.errors_btn.setChecked(True)
-            self.assertFalse(viewer.errors_panel.isHidden())
+            self.assertTrue(not viewer.scene.property("errorsOpen"))
+            viewer.scene.setProperty("errorsOpen", True)
+            self.assertFalse(not viewer.scene.property("errorsOpen"))
 
     def test_empty_log_reports_none(self):
         with tempfile.TemporaryDirectory() as temp:
             viewer = self._viewer(_make_kubejs(temp), log='all good\n')
-            self.assertEqual(viewer.errors_list.count(), 0)
-            self.assertIn('没有发现', viewer.errors_summary.text())
+            self.assertEqual(len(viewer.errors), 0)
+            self.assertIn('没有发现', viewer.scene.property("summary"))
 
 
 if __name__ == '__main__':

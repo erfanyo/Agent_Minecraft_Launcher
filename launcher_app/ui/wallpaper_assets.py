@@ -1,13 +1,12 @@
 """Wallpaper assets: source loading, preprocessing and cached pixmaps.
 
-No main-window references or QWidget ownership. QPixmap and the legacy blur
-adapter still require the GUI thread; this extraction does not make them async.
+Pixmap caching belongs to the GUI thread; Gaussian filtering takes a QImage.
 """
 from __future__ import annotations
 import os
 import sys
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPixmap
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPixmap, QImage
 
 PRESETS = {
     "slate":        ("#2e3440", "#3b4252"),   # 克制中灰(干净的中性灰,替代近黑)
@@ -133,30 +132,46 @@ def blur_strength(settings: dict) -> int:
     except (TypeError, ValueError, OverflowError):
         return 0
 
+_blur_input_key = None
+_blur_inputs = {}
+
+
+def blur_input(source, radius):
+    """Cache resolution levels on the GUI thread. Keep at least three samples per sigma."""
+    global _blur_input_key
+    if source.cacheKey() != _blur_input_key:
+        _blur_inputs.clear()
+        _blur_input_key = source.cacheKey()
+    side = min(1600, max(source.width(), source.height()))
+    divisor = 4 if radius >= 12 else 2 if radius >= 6 else 1
+    if side <= 400:
+        divisor = 1
+    if divisor not in _blur_inputs:
+        size = max(1, side // divisor)
+        image = source.toImage().scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        _blur_inputs[divisor] = image.convertToFormat(QImage.Format_RGBA8888_Premultiplied)
+    return _blur_inputs[divisor], radius / divisor
+
+
+def gaussian_frame(image: QImage, radius: float) -> QImage:
+    """Filter premultiplied channels so transparent wallpaper edges keep their color."""
+    from PIL import Image, ImageFilter
+    fmt = QImage.Format_RGBA8888_Premultiplied
+    size = (image.width(), image.height())
+    pixels = Image.frombuffer("RGBA", size, image.constBits(), "raw", "RGBA", image.bytesPerLine(), 1)
+    data = pixels.filter(ImageFilter.GaussianBlur(radius)).tobytes()
+    return QImage(data, *size, image.width() * 4, fmt).copy()
+
+
 def _bake_wallpaper_blur(source: QPixmap, radius: int = 24) -> QPixmap:
-    """Render an offscreen effect once; never attach a live effect to the UI."""
-    from PySide6.QtCore import QRectF
-    from PySide6.QtWidgets import QGraphicsScene, QGraphicsPixmapItem, QGraphicsBlurEffect
-    # Bound preprocessing cost even for 4K images. Wallpaper does not need crisp detail.
-    work = source.scaled(1600, 1600, Qt.AspectRatioMode.KeepAspectRatio,
-                         Qt.TransformationMode.SmoothTransformation) if max(source.width(), source.height()) > 1600 else source
-    scene = QGraphicsScene()
-    item = QGraphicsPixmapItem(work)
-    scene.addItem(item)
-    effect = QGraphicsBlurEffect()
-    effect.setBlurRadius(radius)
-    effect.setBlurHints(QGraphicsBlurEffect.BlurHint.QualityHint)
-    item.setGraphicsEffect(effect)
-    rect = QRectF(work.rect())
-    scene.setSceneRect(rect)
-    result = QPixmap(work.size())
-    result.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(result)
-    try:
-        scene.render(painter, rect, rect)
-    finally:
-        painter.end()
-    return result
+    return QPixmap.fromImage(gaussian_frame(*blur_input(source, radius)))
+
+
+def cache_preview(source_key, radius, pixmap):
+    global _wallpaper_blurred, _wallpaper_blur_radius
+    if _wallpaper_original is not None and _wallpaper_original.cacheKey() == source_key:
+        _wallpaper_blurred, _wallpaper_blur_radius = pixmap, radius
+
 
 def load_wallpaper(settings: dict) -> QPixmap | None:
     """Cache one source and its blurred variant; theme/mask/resize don't invalidate it."""
@@ -179,6 +194,7 @@ def load_wallpaper(settings: dict) -> QPixmap | None:
         stamp = None
     key = (src, path, stamp, settings.get('ui_wallpaper_preset', DEFAULT_PRESET))
     if key != _wallpaper_cache_key:
+        _blur_inputs.clear()
         _wallpaper_original = _load_wallpaper_source(settings)
         _wallpaper_blurred = None
         _wallpaper_cache_key = key

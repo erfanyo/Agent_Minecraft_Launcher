@@ -1,51 +1,57 @@
-"""Switches control expansion and inheritance without losing saved options."""
+"""Exercise the same Quick editor used by global settings and instance overrides."""
 import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QCheckBox, QGroupBox
+from PySide6.QtCore import QObject, Qt
+from PySide6.QtTest import QTest
 from launcher_app.ui.jvm_options_editor import editor
 
 pytestmark = pytest.mark.ui
 
 
+def click(widget, name):
+    QTest.qWait(20)
+    control = widget.rootObject().findChild(QObject, name)
+    QTest.mouseClick(widget, Qt.LeftButton, pos=control.mapToScene(control.boundingRect().center()).toPoint())
+
+
 def test_advanced_switch_only_folds_and_preserves_args(qtbot):
-    widget = editor('-XX:+UseG1GC')
+    widget = editor("-XX:+UseG1GC")
     qtbot.addWidget(widget)
+    widget.resize(450, widget.height())
     widget.show()
-    assert not widget.body.isVisible()
-    assert widget.values() == '-XX:+UseG1GC'
-    qtbot.mouseClick(widget.expanded_switch, Qt.MouseButton.LeftButton)
-    assert widget.body.isVisible()
-    widget.text.setPlainText('-Dname="My Pack"')
-    qtbot.mouseClick(widget.expanded_switch, Qt.MouseButton.LeftButton)
-    assert not widget.body.isVisible()
-    assert widget.values() == '-Dname="My Pack"'
-    assert not widget.findChildren(QCheckBox)
-    assert not widget.findChildren(QGroupBox)
+    root = widget.rootObject()
+    assert not widget.isChecked() and widget.values() == "-XX:+UseG1GC"
+    click(widget, "jvmAdvanced")
+    assert widget.isChecked()
+    root.setProperty("jvmArguments", '-Dname="My Pack"')
+    click(widget, "jvmAdvanced")
+    assert not widget.isChecked() and widget.values() == '-Dname="My Pack"'
 
 
 def test_instance_inheritance_preserves_custom_text(qtbot):
     widget = editor(None, instance=True)
     qtbot.addWidget(widget)
+    widget.resize(450, widget.height())
     widget.show()
     widget.setChecked(True)
+    qtbot.waitUntil(lambda: widget.height() > 100)
+    root = widget.rootObject()
     assert widget.values() is None
-    assert not widget.text.isEnabled()
-    qtbot.mouseClick(widget.inherit_switch, Qt.MouseButton.LeftButton)
-    widget.text.setPlainText('-XX:+UseZGC')
-    assert widget.text.isEnabled()
-    assert widget.values() == '-XX:+UseZGC'
-    qtbot.mouseClick(widget.inherit_switch, Qt.MouseButton.LeftButton)
+    assert not root.findChild(QObject, "jvmArguments").property("enabled")
+    click(widget, "jvmInherit")
+    root.setProperty("jvmArguments", "-XX:+UseZGC")
+    assert widget.values() == "-XX:+UseZGC"
+    click(widget, "jvmInherit")
     assert widget.values() is None
-    qtbot.mouseClick(widget.inherit_switch, Qt.MouseButton.LeftButton)
-    assert widget.values() == '-XX:+UseZGC'
+    click(widget, "jvmInherit")
+    assert widget.values() == "-XX:+UseZGC"
 
 
 def test_keyboard_and_validation_when_collapsed(qtbot):
-    widget = editor('-Xmx8G')
+    widget = editor("-Xmx8G")
     qtbot.addWidget(widget)
     widget.show()
-    widget.expanded_switch.setFocus()
-    qtbot.keyClick(widget.expanded_switch, Qt.Key.Key_Space)
+    widget.rootObject().findChild(QObject, "jvmAdvanced").forceActiveFocus()
+    QTest.keyClick(widget, Qt.Key_Space)
     assert widget.isChecked()
     widget.setChecked(False)
     with pytest.raises(ValueError):

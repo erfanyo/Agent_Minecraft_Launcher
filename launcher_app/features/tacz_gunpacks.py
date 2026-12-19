@@ -14,8 +14,8 @@ WATCH_MODS = ("tacz", "timeless_and_classics", "timeless", "tac_z")
 
 def register(api):
     def build(ctx):
-        from launcher_app.ui.pack_folder_ui import PackFolderPanel
-        return PackFolderPanel(
+        from launcher_app.ui.pack_folder_ui import pack_folder_scene
+        return pack_folder_scene(
             os.path.join(ctx.instance_dir, 'tacz', 'gunpack'),
             title='TACZ 枪包',
             unit='个',

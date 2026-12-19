@@ -15,15 +15,18 @@ def prepare_import(path, *, scan_enabled=True, status_callback=None):
     # TAR and folders retain the existing strict smart-import scanner.
     if source.is_dir() or source.suffix.casefold() not in ('.zip', '.mrpack'):
         return {'path': str(source), 'original': str(original), 'layers': [],
+                'formatChecked': False, 'modpackFormat': None,
                 'antivirus': {'status': 'unavailable', 'message':
                     '此来源未接入自动杀毒检查，请使用本机杀软手动扫描。'}}
     from launcher_app.resources.modpack import detect_modpack_format
+    modpack_format = None
     for depth in range(3):
         inspection = inspect_archive(source, status_callback=status,
             allow_identical_case_duplicates=detect_modpack_format(str(source)) == 'multimc')
         layers.append({'path': str(source), 'sha256': inspection['sha256'],
                        'review': review_inspection(inspection)})
-        if detect_modpack_format(str(source)) is not None:
+        modpack_format = detect_modpack_format(str(source))
+        if modpack_format is not None:
             break
         files = inspection['files']
         if len(files) != 1:
@@ -74,4 +77,5 @@ def prepare_import(path, *, scan_enabled=True, status_callback=None):
         if sha256(Path(layer['path'])) != layer['sha256']:
             raise ValueError('安全检查期间文件发生变化，已停止导入。')
     return {'path': str(source), 'original': str(original), 'layers': layers,
+            'formatChecked': True, 'modpackFormat': modpack_format,
             'antivirus': antivirus}

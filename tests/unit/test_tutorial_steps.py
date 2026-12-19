@@ -40,11 +40,11 @@ class TutorialStepsTests(unittest.TestCase):
 
     def test_major_row_chooses_gold_or_latest_release(self):
         tree = self.tab.version_tree
-        self.assertEqual(tree.topLevelItem(1).data(0, 0x0100)['recommended'], '1.21.1')
-        tree.setCurrentItem(tree.topLevelItem(1))
+        self.assertEqual(tree.rows[1]['data']['recommended'], '1.21.1')
+        tree.form.choose.emit(1)
         self.assertEqual(self.tab.mc, '1.21.1')
-        self.tab.menu.setCurrentRow(0)
-        tree.setCurrentItem(tree.topLevelItem(0))
+        self.tab._switch_panel(0)
+        tree.form.choose.emit(0)
         self.assertEqual(self.tab.mc, '1.22.2')
 
     def test_spotlight_can_focus_golden_leaf_without_selecting_it(self):
@@ -52,8 +52,8 @@ class TutorialStepsTests(unittest.TestCase):
         driver = GuideDriver(host, [])
         tree = self.tab.version_tree
         self.assertEqual(self.tab.mc, '')
-        group = driver._focus_rect({'focus_tree_item': '1.21.xx'}, tree)
-        leaf = driver._focus_rect({'focus_tree_item': '1.21.1'}, tree)
+        group = driver._focus_rect({'focus_tree_item': '1.21.xx'}, self.tab)
+        leaf = driver._focus_rect({'focus_tree_item': '1.21.1'}, self.tab)
         self.assertGreater(group.height(), 0)
         self.assertGreater(leaf.height(), 0)
         self.assertNotEqual(group.top(), leaf.top())

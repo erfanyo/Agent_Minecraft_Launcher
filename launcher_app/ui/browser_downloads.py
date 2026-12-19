@@ -1,54 +1,32 @@
 """User-armed archive inbox. Selection proceeds through normal import safety."""
 from pathlib import Path
-from PySide6.QtCore import QStandardPaths, QTimer, Qt
-from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
-    QPushButton, QFileDialog, QListWidget, QListWidgetItem)
+
+from PySide6.QtCore import QStandardPaths, QTimer
 from launcher_app.core.background_tasks import BackgroundTask
 from launcher_app.core.i18n import t
 from launcher_app.resources.browser_downloads import ArchiveInbox, fingerprint
+from launcher_app.ui.workspace.quick_dialog import QuickDialog
 
 
-class BrowserDownloadInbox(QDialog):
+class BrowserDownloadInbox(QuickDialog):
     def __init__(self, parent=None, *, automatic=False):
-        super().__init__(parent)
-        self.setWindowTitle(t('接收浏览器下载'))
-        self.resize(680, 430)
+        self._owner = parent
         self.selected_path = None
         self.inbox = None
         self.task = None
         self.closed = False
         self.known = set()
         self.automatic = automatic
-        layout = QVBoxLayout(self)
-        hint = QLabel(t('下载完成后自动接收并进行安全检查；多个候选时请选择，原包保留。') if automatic else
-                      t('只接收开始等待后新增或更新的 ZIP/MRPACK；完整检查后选择导入，原文件保留。'))
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
-        self.assistance = QLabel()
-        self.assistance.setWordWrap(True)
-        self.assistance.setTextFormat(Qt.TextFormat.PlainText)
-        layout.addWidget(self.assistance)
-        self.location = QLabel()
-        self.location.setTextFormat(Qt.TextFormat.PlainText)
-        self.location.setWordWrap(True)
-        layout.addWidget(self.location)
-        row = QHBoxLayout()
-        choose = QPushButton(t('选择下载文件夹'))
-        choose.clicked.connect(self.choose_folder)
-        opened = QPushButton(t('打开下载文件夹'))
-        opened.clicked.connect(self.open_folder)
-        row.addWidget(choose); row.addWidget(opened)
-        layout.addLayout(row)
-        self.status = QLabel()
-        self.status.setWordWrap(True)
-        layout.addWidget(self.status)
-        self.files = QListWidget()
-        layout.addWidget(self.files, 1)
-        self.install = QPushButton(t('导入所选原包'))
-        self.install.setEnabled(False)
-        self.files.currentItemChanged.connect(lambda current, _: self.install.setEnabled(current is not None))
-        self.install.clicked.connect(self.select_archive)
-        layout.addWidget(self.install)
+        labels = dict(
+            hint=t('下载完成后自动接收并进行安全检查；多个候选时请选择，原包保留。') if automatic else
+                 t('只接收开始等待后新增或更新的 ZIP/MRPACK；完整检查后选择导入，原文件保留。'),
+            choose=t('选择下载文件夹'), open=t('打开下载文件夹'),
+            install=t('导入所选原包'), close=t('取消'), empty=t('等待新的 ZIP / MRPACK 文件'))
+        super().__init__(parent, 'BrowserDownloadInbox.qml', t('接收浏览器下载'), (680, 480), {
+            'labels': labels, 'automatic': automatic})
+        self.content.chooseFolder.connect(self.choose_folder)
+        self.content.openFolder.connect(self.open_folder)
+        self.content.installSelected.connect(self.select_archive)
         self.timer = QTimer(self)
         self.timer.setInterval(2000)
         self.timer.timeout.connect(self.poll)
@@ -56,20 +34,31 @@ class BrowserDownloadInbox(QDialog):
                            or str(Path.home() / 'Downloads'))
         self.timer.start()
 
+    def _rows(self):
+        rows = self.content.property('rows')
+        return list(rows.toVariant() if hasattr(rows, 'toVariant') else rows or [])
+
+    def set_assistance(self, text):
+        self.content.setProperty('assistance', str(text))
+
     def set_directory(self, directory):
         if self.task and self.task.is_running:
             return
         try:
             self.inbox = ArchiveInbox(directory)
         except (OSError, ValueError) as error:
-            self.status.setText(str(error))
+            self.content.setProperty('status', str(error))
             return
-        self.files.clear(); self.known.clear()
-        self.location.setText(str(self.inbox.directory))
-        self.status.setText(t('等待新的完整压缩包；已下载的文件请使用本地导入。'))
+        self.known.clear()
+        self.content.setProperty('rows', [])
+        self.content.setProperty('selectedIndex', -1)
+        self.content.setProperty('location', str(self.inbox.directory))
+        self.content.setProperty('status', t('等待新的完整压缩包；已下载的文件请使用本地导入。'))
 
     def choose_folder(self):
-        folder = QFileDialog.getExistingDirectory(self, t('选择下载文件夹'), self.location.text())
+        from launcher_app.ui.file_picker import pick_folder
+        folder = pick_folder(
+            self._owner, t('选择下载文件夹'), self.content.property('location'))
         if folder:
             self.set_directory(folder)
 
@@ -81,48 +70,51 @@ class BrowserDownloadInbox(QDialog):
     def poll(self):
         if self.closed or not self.inbox or (self.task and self.task.is_running):
             return
-        self.status.setText(t('等待并检查浏览器下载…'))
+        self.content.setProperty('status', t('等待并检查浏览器下载…'))
         inbox = self.inbox
         task = BackgroundTask(lambda _: inbox.poll(), self)
         self.task = task
         def received(items):
             if self.closed or self.inbox is not inbox:
                 return
+            rows = self._rows()
             for item in items:
                 identity = (item['path'], item['sha256'])
                 if identity in self.known:
                     continue
                 self.known.add(identity)
-                row = QListWidgetItem(f"{item['name']}  ·  {item['size'] / 1024**2:.1f} MiB")
-                row.setData(Qt.ItemDataRole.UserRole, item)
-                self.files.addItem(row)
-            self.status.setText(t('完整性检查通过仍不代表无病毒；导入前会继续安全检查。')
-                                if self.files.count() else
-                                t('等待新的完整压缩包；已下载的文件请使用本地导入。'))
-            if self.automatic and len(items) == 1 and self.files.count() == 1:
-                self.files.setCurrentRow(0)
+                rows.append(dict(item, sizeLabel=f"{item['size'] / 1024**2:.1f} MiB"))
+            self.content.setProperty('rows', rows)
+            self.content.setProperty('status', t('完整性检查通过仍不代表无病毒；导入前会继续安全检查。')
+                                     if rows else t('等待新的完整压缩包；已下载的文件请使用本地导入。'))
+            if self.automatic and len(items) == 1 and len(rows) == 1:
+                self.content.setProperty('selectedIndex', 0)
                 self.select_archive()
         task.succeeded.connect(received)
-        task.failed.connect(lambda error: self.status.setText(error) if not self.closed else None)
+        task.failed.connect(lambda error: self.content.setProperty('status', error) if not self.closed else None)
         task.finished.connect(task.deleteLater)
         task.start()
 
     def select_archive(self):
-        item = self.files.currentItem()
-        if item:
-            candidate = item.data(Qt.ItemDataRole.UserRole)
-            try:
-                unchanged = fingerprint(Path(candidate['path'])) == tuple(candidate['signature'])
-            except OSError:
-                unchanged = False
-            if not unchanged:
-                self.files.takeItem(self.files.row(item))
-                self.known.discard((candidate['path'], candidate['sha256']))
-                self.status.setText(t('等待并检查浏览器下载…'))
-                self.poll()
-                return
-            self.selected_path = candidate['path']
-            self.accept()
+        index = self.content.property('selectedIndex')
+        rows = self._rows()
+        if not 0 <= index < len(rows):
+            return
+        candidate = rows[index]
+        try:
+            unchanged = fingerprint(Path(candidate['path'])) == tuple(candidate['signature'])
+        except OSError:
+            unchanged = False
+        if not unchanged:
+            rows.pop(index)
+            self.known.discard((candidate['path'], candidate['sha256']))
+            self.content.setProperty('rows', rows)
+            self.content.setProperty('selectedIndex', -1)
+            self.content.setProperty('status', t('等待并检查浏览器下载…'))
+            self.poll()
+            return
+        self.selected_path = candidate['path']
+        self.accept()
 
     def done(self, result):
         self.closed = True
@@ -137,11 +129,12 @@ class BrowserDownloadInbox(QDialog):
 
 def choose_browser_archive(parent):
     dialog = BrowserDownloadInbox(parent)
-    return dialog.selected_path if dialog.exec() == QDialog.DialogCode.Accepted else ''
+    return dialog.selected_path if dialog.exec() == 1 else ''
 
 
-def start_cloud_browser_import(window):
-    from PySide6.QtWidgets import QInputDialog, QMessageBox
+def start_cloud_browser_import(window, text=None):
+    from launcher_app.ui.ui_notifications import inline_warning
+    from launcher_app.ui.quick_inputs import ask_text
     from PySide6.QtGui import QDesktopServices
     from PySide6.QtCore import QUrl
     from launcher_app.ui.cloud_download import extract_url
@@ -149,13 +142,16 @@ def start_cloud_browser_import(window):
     if current and not current.closed:
         current.show(); current.raise_()
         return
-    text, ok = QInputDialog.getText(window, t('从网盘链接导入（正在努力完善功能）'), t('粘贴网盘分享链接'))
-    if not ok or not text.strip():
+    if text is None:
+        text, ok = ask_text(window, t('从网盘链接导入（正在努力完善功能）'), t('粘贴网盘分享链接'))
+        if not ok:
+            return
+    if not str(text).strip():
         return
     try:
         url = extract_url(text)
     except ValueError as error:
-        QMessageBox.warning(window, t('选择整合包'), str(error))
+        inline_warning(window, t('选择整合包'), str(error))
         return
     dialog = BrowserDownloadInbox(window, automatic=True)
     window._cloud_browser_inbox = dialog
@@ -164,7 +160,7 @@ def start_cloud_browser_import(window):
     if request_download_assistance(window, url, text, dialog):
         return
     if not QDesktopServices.openUrl(QUrl(url)):
-        dialog.assistance.setText(t('无法打开浏览器，请手动打开分享链接；接收仍在等待。'))
+        dialog.set_assistance(t('无法打开浏览器，请手动打开分享链接；接收仍在等待。'))
 
 
 def request_download_assistance(window, url, share_text, dialog):
@@ -177,12 +173,12 @@ def request_download_assistance(window, url, share_text, dialog):
     if (dock is None or not settings.get('browser_agent_enabled')
             or not str(settings.get('browser_extension_token') or '').strip()
             or getattr(dock, '_agent_running', False)):
-        dialog.assistance.setText(manual)
+        dialog.set_assistance(manual)
         return False
     agent_settings = getattr(dock, 'settings', settings)
     if not (str(agent_settings.get('ai_model') or '').strip()
             or str(agent_settings.get('ai_local_model') or '').strip()):
-        dialog.assistance.setText(manual)
+        dialog.set_assistance(manual)
         return False
     prompt = (
         '用户已在网盘导入入口提交链接，请现在使用已开放的 mcp__browser__ 浏览器工具协助下载整合包。'
@@ -200,9 +196,9 @@ def request_download_assistance(window, url, share_text, dialog):
     try:
         dock.ask(prompt)
     except (RuntimeError, ValueError):
-        dialog.assistance.setText(manual)
+        dialog.set_assistance(manual)
         return False
     started = bool(getattr(dock, '_agent_running', False))
-    dialog.assistance.setText(t('已向浏览器助手提交下载任务，请在 AI 对话中查看操作和所需确认。')
-                              if started else manual)
+    dialog.set_assistance(t('已向浏览器助手提交下载任务，请在 AI 对话中查看操作和所需确认。')
+                          if started else manual)
     return started

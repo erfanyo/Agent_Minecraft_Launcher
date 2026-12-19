@@ -5,7 +5,7 @@ from pathlib import Path
 import importlib.util
 
 import PySide6
-from PyInstaller.utils.hooks import collect_all, collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metadata
 
 
 WEB_DATA, WEB_BINARIES, WEB_IMPORTS = [], [], []
@@ -25,8 +25,13 @@ SMOKE_IMPORTS = [
 
 PYSIDE6_DIR = Path(PySide6.__file__).parent
 datas = [
-    ("AMCL/runtime/llama-cpp/*", "runtime/llama-cpp"),
+    ('onboarding-images/newbie.png', 'onboarding-images'),
+    ('onboarding-images/veteran.png', 'onboarding-images'),
+    ('docs/siliconflow-tutorial.md', 'docs'),
+    ('docs-assets/siliconflow/*.png', 'docs-assets/siliconflow'),
+        ("launcher_app/ui/workspace/qml/*.qml", "launcher_app/ui/workspace/qml"),
     ("bridge-mod/dist/*.jar", "bridge-mod"),
+    ("launcher_app/ui/skin_studio/er_fan_yo.png", "launcher_app/ui/skin_studio"),
     ("icons/*.svg", "icons"),
     ("icons/grass_block.png", "icons"),
     ("icons/server_cabinet_dark.png", "icons"),
@@ -35,7 +40,7 @@ datas = [
     ("LICENSE", "."),
     ("THIRD_PARTY.md", "."),
     ("THIRD_PARTY_NOTICES.md", "."),
-] + [(f'languages/{lang}.json', 'languages') for lang in ('en', 'ja', 'ko', 'fr', 'es', 'ru', 'ar')] + WEB_DATA
+] + [(f'languages/{lang}.json', 'languages') for lang in ('en', 'ja', 'ko', 'fr', 'es', 'ru', 'ar')] + WEB_DATA + copy_metadata("Pillow")
 
 icu_data = PYSIDE6_DIR / "resources" / "icudtl.dat"
 if icu_data.is_file():
@@ -47,7 +52,7 @@ a = Analysis(
     binaries=WEB_BINARIES,
     datas=datas,
     hiddenimports=WEB_IMPORTS + SMOKE_IMPORTS + collect_submodules('launcher_app.features'),
-    hookspath=[],
+    hookspath=[str(Path(SPECPATH) / 'tools' / 'pyinstaller_hooks')],
     hooksconfig={},
     runtime_hooks=[],
     excludes=[

@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<!--
+  ═══════════════════════════════════════════════════════════════════
+  AMCL 界面重设计 · 可交互预览（设计稿，不是运行时 UI）
+  ───────────────────────────────────────────────────────────────────
+  · 布局 = 照抄现有 GUI（标题栏 / 主标签页 / 我的实例 1:2 / 资源中心
+    左菜单 / 设置左菜单 / AI 模式 / 联机），功能位置一个没动。
+  · 动效、操作手感、美观度是这次预览要评审的重点。
+  · 右下角「提建议」→ 点评模式：点任何模块直接留言，可导出 Markdown。
+  · 想改东西？看 app.css 顶部「设计令牌」和 app.js 顶部「CONFIG」，
+    以及 README.md。所有区块都标了 §编号 和对应的真实源码模块。
+  ═══════════════════════════════════════════════════════════════════
+-->
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AMCL 界面重设计预览</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<!-- ═══ §0 背景层（对应 ui_background.py：壁纸 + 遮罩 + 透底面板） ═══ -->
+<div class="bg-layer" aria-hidden="true">
+  <div class="aurora a1"></div>
+  <div class="aurora a2"></div>
+  <div class="aurora a3"></div>
+</div>
+
+<div class="window">
+
+  <!-- ═══ §1 标题栏（对应 frameless_titlebar.py + main.py L241-283） ═══ -->
+  <header class="titlebar" data-sug="标题栏">
+    <div class="titlebar-brand">
+      <div class="brand-logo">A</div>
+      <div class="brand-text">
+        <b>AMCL</b>
+        <span>Agent Minecraft Launcher</span>
+      </div>
+    </div>
+
+    <nav class="titlebar-nav" data-sug="标题栏导航（AI 模式 / 联机 / 设置）">
+      <button class="nav-btn" id="navAi" data-tip="进入全屏对话工作台">
+        <svg class="ic"><use href="#i-sparkle"/></svg><span>AI 模式</span>
+      </button>
+      <button class="nav-btn" id="navOnline" data-tip="联机方案中心">
+        <svg class="ic"><use href="#i-globe"/></svg><span>联机</span>
+      </button>
+      <button class="nav-btn" id="navSettings" data-tip="启动器设置">
+        <svg class="ic"><use href="#i-gear"/></svg><span>设置</span>
+      </button>
+    </nav>
+
+    <div class="titlebar-right">
+      <span class="run-pill" data-sug="运行状态提示">
+        <i class="dot"></i><span id="runStatus">未运行实例</span>
+      </span>
+      <button class="icon-btn" id="themeToggle" data-tip="切换深色 / 浅色">
+        <svg class="ic"><use href="#i-moon" id="themeIcon"/></svg>
+      </button>
+      <button class="icon-btn" id="animToggle" data-tip="动效开关（改完美观不敢动效时用）">
+        <svg class="ic"><use href="#i-sparkle"/></svg>
+      </button>
+      <div class="win-controls">
+        <button class="win-btn" data-tip="最小化"><svg class="ic"><use href="#i-min"/></svg></button>
+        <button class="win-btn" data-tip="最大化"><svg class="ic"><use href="#i-max"/></svg></button>
+        <button class="win-btn" id="winClose" data-tip="关闭"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ═══ §2 主视图（对应 main.py 的 main_tabs：我的实例 / 实例详情 / 下载新资源） ═══ -->
+  <main class="main-view" id="mainView">
+
+    <div class="main-tabs" id="mainTabs" data-sug="主标签页">
+      <span class="tab-pill" id="tabPill"></span>
+      <button class="main-tab active" data-page="home">我的实例</button>
+      <button class="main-tab" data-page="details">实例详情</button>
+      <button class="main-tab" data-page="resources">下载新资源</button>
+    </div>
+
+    <!-- ─── §2.1 我的实例（对应 version_home.py：左 1/3 + 右 2/3） ─── -->
+    <section class="page active" id="page-home">
+
+      <!-- 左列 1/3 -->
+      <div class="home-left" data-sug="首页左列（登录 / 当前选择 / 启动）">
+
+        <!-- 登录卡片（LoginCard） -->
+        <div class="panel card login-card reveal" data-sug="登录卡片" style="--i:0">
+          <div class="login-top">
+            <div class="avatar" id="avatarEl">艾</div>
+            <div class="login-id">
+              <b id="nickName">Steve_小明</b>
+              <span class="muted" id="loginMethod">离线登录 · 可随时换微软正版</span>
+            </div>
+            <button class="icon-btn" id="loginSettingsBtn" data-tip="账号与登录设置">
+              <svg class="ic"><use href="#i-gear"/></svg>
+            </button>
+          </div>
+          <div class="login-actions">
+            <button class="btn ghost sm" id="switchLoginBtn">更换登录方式</button>
+            <button class="btn ghost sm" id="skinBtn">更换皮肤</button>
+          </div>
+        </div>
+
+        <!-- 当前选择卡片（InstanceSettingsCard，点击进详情） -->
+        <div class="panel card inst-card reveal" id="instCard" data-sug="当前选择卡片（点击进详情）" style="--i:1">
+          <div class="muted small">当前选择</div>
+          <div class="inst-card-name" id="curInstName">联机生存 · Fabric</div>
+          <div class="inst-card-meta" id="curInstMeta">Minecraft 1.20.1 · Fabric 0.15.11 · 4 GB</div>
+          <div class="inst-card-hint small muted">点击查看实例详情 →</div>
+        </div>
+
+        <div class="grow"></div>
+
+        <!-- 次级按钮区 -->
+        <button class="btn secondary wide reveal" id="detailsBtn" style="--i:2">
+          <svg class="ic"><use href="#i-box"/></svg> 实例详情
+        </button>
+
+        <div class="tool-row reveal" style="--i:3">
+          <div class="dropdown" data-sug="导入整合包入口">
+            <button class="btn secondary" data-menu="importMenu">
+              <svg class="ic"><use href="#i-import"/></svg> 导入整合包 <span class="caret">▾</span>
+            </button>
+            <div class="menu-pop" id="importMenu">
+              <button class="menu-item">从本地导入</button>
+              <button class="menu-item">从网盘链接导入<span class="tag warn">努力完善中</span></button>
+              <button class="menu-item">智能导入（扫描文件夹）</button>
+            </div>
+          </div>
+          <div class="dropdown" data-sug="一键配置入口">
+            <button class="btn secondary" data-menu="configMenu">
+              一键配置 <span class="caret">▾</span>
+            </button>
+            <div class="menu-pop" id="configMenu">
+              <button class="menu-item">一键配置 bridge-mod<span class="tag">推荐</span></button>
+              <button class="menu-item">一键配置 RCON</button>
+              <button class="menu-item">一键配置 Essential（联机 mod）</button>
+              <button class="menu-item">一键配置 e4mc（局域网）</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 启动大按钮（launch_btn_style） -->
+        <div class="launch-wrap reveal" data-sug="启动游戏大按钮" style="--i:4">
+          <button class="launch-btn" id="launchBtn" data-state="idle">
+            <span class="launch-label"><svg class="ic"><use href="#i-play"/></svg> <span id="launchText">启动游戏</span></span>
+            <span class="launch-progress" id="launchProgress"></span>
+            <span class="shine"></span>
+          </button>
+          <button class="launch-more" id="launchMore" data-tip="服务端高级操作">⋯</button>
+        </div>
+      </div>
+
+      <!-- 右列 2/3 -->
+      <div class="home-right" data-sug="首页右列（实例 / 服务端列表）">
+        <div class="panel card fill reveal" style="--i:1">
+          <div class="sub-tabs" id="homeSubTabs">
+            <button class="sub-tab active" data-sub="instances" id="instTabLabel">实例（共4个）</button>
+            <button class="sub-tab" data-sub="servers" id="srvTabLabel">服务端（共0个）</button>
+          </div>
+
+          <!-- 实例子页 -->
+          <div class="sub-page active" id="sub-instances">
+            <div class="gdir-row">
+              <span class="muted small">存储路径：</span>
+              <select class="input slim" id="gameDirSelect">
+                <option>当前：D:\AMCL\.minecraft</option>
+                <option>D:\Games\Minecraft-1.12</option>
+                <option>＋ 添加新路径…</option>
+              </select>
+              <button class="btn ghost sm" id="removeDirBtn">移除路径…</button>
+            </div>
+            <div class="inst-list" id="instList" data-sug="实例列表（双击启动，右键菜单）"></div>
+          </div>
+
+          <!-- 服务端子页 -->
+          <div class="sub-page" id="sub-servers">
+            <div class="empty-state" data-sug="服务端空状态">
+              <svg class="ic xl"><use href="#i-server"/></svg>
+              <p class="empty-title">还没有服务端</p>
+              <p class="muted">虽然下服务端的是少数，但万一能把朋友拖进 MC 的深渊呢？</p>
+              <button class="btn primary" id="addServerBtn">添加服务端…</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ─── §2.2 实例详情（对应 instance_manager.py / server_details.py） ─── -->
+    <section class="page" id="page-details">
+      <div class="panel card fill reveal" data-sug="实例详情页">
+        <div class="details-head">
+          <div class="avatar lg" id="detailsAvatar">联</div>
+          <div>
+            <h2 class="details-title" id="detailsTitle">联机生存 · Fabric</h2>
+            <div class="muted" id="detailsMeta">Minecraft 1.20.1 · Fabric 0.15.11 · 上次游玩：今天 13:20</div>
+          </div>
+          <div class="grow"></div>
+          <button class="btn primary" id="detailsLaunchBtn"><svg class="ic"><use href="#i-play"/></svg> 启动</button>
+          <button class="btn secondary" data-toast="已打开实例目录（预览演示）">打开目录</button>
+          <button class="btn secondary" data-toast="导出功能在真实界面里在「实例详情 → 管理」">导出</button>
+          <button class="btn danger ghost" data-toast="预览里删不掉，放心点">删除</button>
+        </div>
+
+        <div class="sub-tabs" id="detailsTabs">
+          <button class="sub-tab active" data-dtab="overview">概览</button>
+          <button class="sub-tab" data-dtab="mods">Mod 管理</button>
+          <button class="sub-tab" data-dtab="config">配置文件</button>
+          <button class="sub-tab" data-dtab="logs">日志</button>
+        </div>
+
+        <div class="sub-page active" id="dtab-overview">
+          <div class="info-grid" data-sug="实例概览信息卡">
+            <div class="info-card"><span class="muted small">分配内存</span><b>4096 MB</b></div>
+            <div class="info-card"><span class="muted small">Java</span><b>Java 17 · 自动</b></div>
+            <div class="info-card"><span class="muted small">加载器</span><b>Fabric 0.15.11</b></div>
+            <div class="info-card"><span class="muted small">版本隔离</span><b>已开启</b></div>
+            <div class="info-card"><span class="muted small">Mod 数量</span><b>37 个</b></div>
+            <div class="info-card"><span class="muted small">上次崩溃</span><b>无</b></div>
+          </div>
+        </div>
+
+        <div class="sub-page" id="dtab-mods">
+          <div class="mod-list" id="modList" data-sug="Mod 列表（开关 / 更新）"></div>
+        </div>
+
+        <div class="sub-page" id="dtab-config">
+          <div class="file-list" data-sug="配置文件列表">
+            <div class="file-row"><svg class="ic"><use href="#i-doc"/></svg> options.txt <span class="muted small">2 KB</span></div>
+            <div class="file-row"><svg class="ic"><use href="#i-doc"/></svg> sodium-options.json <span class="muted small">1 KB</span></div>
+            <div class="file-row"><svg class="ic"><use href="#i-doc"/></svg> config/ <span class="muted small">37 项</span></div>
+            <div class="file-row"><svg class="ic"><use href="#i-doc"/></svg> shaderpacks/ <span class="muted small">2 项</span></div>
+          </div>
+        </div>
+
+        <div class="sub-page" id="dtab-logs">
+          <div class="log-view" data-sug="日志查看器（可搜索）">
+            <div><span class="log-time">13:20:01</span> <span class="log-info">[info]</span> 正在加载 37 个 Mod…</div>
+            <div><span class="log-time">13:20:03</span> <span class="log-info">[info]</span> Fabric Loader 0.15.11 启动完成</div>
+            <div><span class="log-time">13:20:08</span> <span class="log-warn">[warn]</span> 钠：渲染后端切换到 OpenGL 3.3</div>
+            <div><span class="log-time">13:20:15</span> <span class="log-info">[info]</span> 进入世界「联机生存」</div>
+            <div><span class="log-time">13:42:51</span> <span class="log-err">[error]</span> （示例）区块保存超时，已自动重试</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ─── §2.3 下载新资源（对应 resource_center.py：左菜单 + 右分类面板） ─── -->
+    <section class="page" id="page-resources">
+      <div class="res-shell" data-sug="下载新资源（左菜单 + 右面板）">
+        <nav class="left-menu" id="resMenu">
+          <button class="menu-btn active" data-res="home"><svg class="ic"><use href="#i-home"/></svg> 首页</button>
+          <button class="menu-btn" data-res="instances"><svg class="ic"><use href="#i-box"/></svg> 实例</button>
+          <button class="menu-btn" data-res="modpacks"><svg class="ic"><use href="#i-package"/></svg> 整合包</button>
+          <button class="menu-btn" data-res="mods"><svg class="ic"><use href="#i-puzzle"/></svg> Mod</button>
+          <button class="menu-btn" data-res="shaders"><svg class="ic"><use href="#i-sun"/></svg> 光影</button>
+          <button class="menu-btn" data-res="datapacks"><svg class="ic"><use href="#i-db"/></svg> 数据包</button>
+          <button class="menu-btn" data-res="resourcepacks"><svg class="ic"><use href="#i-image"/></svg> 资源包</button>
+          <button class="menu-btn" data-res="favorites"><svg class="ic"><use href="#i-star"/></svg> 收藏</button>
+          <button class="menu-btn" data-res="plugins"><svg class="ic"><use href="#i-plug"/></svg> 启动器插件</button>
+        </nav>
+
+        <div class="res-stack">
+          <!-- 资源中心首页 -->
+          <div class="res-page active" id="res-home">
+            <div class="hero-banner reveal" data-sug="资源中心首页横幅">
+              <div>
+                <div class="hero-kicker">按版本找资源，找完直接进实例</div>
+                <h2>今天想给哪个世界添点东西？</h2>
+                <div class="hero-actions">
+                  <button class="btn primary" data-gores="instances">新建游戏</button>
+                  <button class="btn ghost" data-toast="导入整合包：真实界面会弹出文件选择（预览演示）">导入整合包</button>
+                  <button class="btn ghost" data-toast="智能导入：扫描你的文件夹，自动识别整合包">智能导入</button>
+                </div>
+              </div>
+              <div class="hero-art"><svg class="ic xxl"><use href="#i-package"/></svg></div>
+            </div>
+            <h3 class="block-title">热门整合包</h3>
+            <div class="card-grid" id="homePackGrid"></div>
+          </div>
+
+          <!-- 新建实例向导（DownloadTab） -->
+          <div class="res-page" id="res-instances">
+            <h3 class="block-title">新建游戏</h3>
+            <div class="panel card wizard" data-sug="新建游戏向导">
+              <div class="wiz-row">
+                <span class="wiz-label">游戏版本</span>
+                <div class="chip-row">
+                  <button class="chip active">1.21.1</button>
+                  <button class="chip">1.20.1</button>
+                  <button class="chip">1.19.2</button>
+                  <button class="chip">1.18.2</button>
+                  <button class="chip">1.16.5</button>
+                  <button class="chip">1.12.2</button>
+                </div>
+              </div>
+              <div class="wiz-row">
+                <span class="wiz-label">加载器</span>
+                <div class="chip-row">
+                  <button class="chip active">Fabric</button>
+                  <button class="chip">Forge</button>
+                  <button class="chip">NeoForge</button>
+                  <button class="chip">Quilt</button>
+                  <button class="chip">原版</button>
+                </div>
+              </div>
+              <div class="wiz-row">
+                <span class="wiz-label">实例名称</span>
+                <input class="input" value="1.21.1-Fabric-新世界">
+              </div>
+              <div class="wiz-foot">
+                <span class="muted small">安装完成后可继续下载 Mod、光影、资源包。</span>
+                <button class="btn primary" data-toast="开始安装（预览演示）——真实界面会进任务中心">开始安装</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 通用资源浏览器（整合包 / Mod / 光影 / 数据包 / 资源包） -->
+          <div class="res-page" id="res-browser">
+            <div class="browser-bar" data-sug="搜索与筛选">
+              <div class="search-box">
+                <svg class="ic"><use href="#i-search"/></svg>
+                <input class="input bare" id="resSearch" placeholder="搜索资源（试试输入「钠」或「光影」）…">
+              </div>
+              <div class="chip-row">
+                <button class="chip active">综合</button>
+                <button class="chip">下载最多</button>
+                <button class="chip">最新</button>
+                <button class="chip">适配当前实例</button>
+              </div>
+            </div>
+            <div class="card-grid" id="resGrid"></div>
+            <div class="empty-state hidden" id="resEmpty">
+              <svg class="ic xl"><use href="#i-search"/></svg>
+              <p class="empty-title">没搜到「<span id="resEmptyWord"></span>」</p>
+              <p class="muted">换个词试试？热门的有：钠、光影、地图。</p>
+            </div>
+          </div>
+
+          <!-- 收藏 -->
+          <div class="res-page" id="res-favorites">
+            <div class="empty-state" data-sug="收藏空状态">
+              <svg class="ic xl"><use href="#i-star"/></svg>
+              <p class="empty-title">收藏夹还空着</p>
+              <p class="muted">浏览资源时点星标，之后从这里一键找回。</p>
+              <button class="btn primary" data-gores="mods">去逛 Mod</button>
+            </div>
+          </div>
+
+          <!-- 启动器插件 -->
+          <div class="res-page" id="res-plugins">
+            <div class="empty-state" data-sug="启动器插件占位页">
+              <svg class="ic xl"><use href="#i-plug"/></svg>
+              <p class="empty-title">插件生态建设中</p>
+              <p class="muted">入口先留好。你有想让启动器干的事？点右下角「提建议」写下来。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ═══ §3 设置页（对应 settings/center.py + CenterShell 左菜单） ═══ -->
+  <main class="main-view settings-view hidden" id="settingsView" data-sug="设置页">
+    <div class="settings-head">
+      <h2>设置</h2>
+      <span class="muted">左侧选分类，右侧改设置 —— 这里的「个性化」真的能调这个预览</span>
+      <div class="grow"></div>
+      <button class="btn ghost sm" id="settingsBack">← 返回主界面</button>
+    </div>
+    <div class="res-shell">
+      <nav class="left-menu" id="setMenu">
+        <button class="menu-btn active" data-set="game"><svg class="ic"><use href="#i-box"/></svg> 游戏</button>
+        <button class="menu-btn" data-set="backup"><svg class="ic"><use href="#i-db"/></svg> 备份</button>
+        <button class="menu-btn" data-set="java"><svg class="ic"><use href="#i-plug"/></svg> Java</button>
+        <button class="menu-btn" data-set="lang"><svg class="ic"><use href="#i-globe"/></svg> 语言</button>
+        <button class="menu-btn" data-set="ui"><svg class="ic"><use href="#i-sun"/></svg> 个性化</button>
+        <button class="menu-btn" data-set="system"><svg class="ic"><use href="#i-gear"/></svg> 系统</button>
+        <button class="menu-btn" data-set="models"><svg class="ic"><use href="#i-sparkle"/></svg> 模型</button>
+        <button class="menu-btn" data-set="ai"><svg class="ic"><use href="#i-chat"/></svg> AI 助手</button>
+        <button class="menu-btn" data-set="mirror"><svg class="ic"><use href="#i-globe"/></svg> 镜像</button>
+        <button class="menu-btn" data-set="plugins"><svg class="ic"><use href="#i-plug"/></svg> 插件</button>
+        <button class="menu-btn" data-set="about"><svg class="ic"><use href="#i-doc"/></svg> 软件信息</button>
+      </nav>
+
+      <div class="res-stack">
+        <!-- 游戏 -->
+        <div class="res-page active" id="set-game">
+          <div class="panel card">
+            <h3 class="panel-title">游戏</h3>
+            <div class="s-row">
+              <div><b>玩家昵称</b><div class="muted small">离线模式显示的名字</div></div>
+              <input class="input" value="Steve_小明">
+            </div>
+            <div class="s-row">
+              <div><b>最大内存</b><div class="muted small">启动游戏时分配的内存上限</div></div>
+              <div class="range-wrap"><input type="range" min="1024" max="16384" step="512" value="4096" id="memRange"><output id="memOut">4096 MB</output></div>
+            </div>
+            <div class="s-row">
+              <div><b>版本隔离</b><div class="muted small">每个实例独立存档与配置（推荐）</div></div>
+              <label class="switch"><input type="checkbox" checked><span></span></label>
+            </div>
+            <div class="s-row">
+              <div><b>游戏窗口分辨率</b><div class="muted small">留空跟随系统</div></div>
+              <div class="inline-inputs"><input class="input slim" value="1280"> <span class="muted">×</span> <input class="input slim" value="720"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 个性化（这个面板真的会改预览的令牌） -->
+        <div class="res-page" id="set-ui">
+          <div class="panel card" data-sug="个性化（联动设计令牌，改这里等于改 app.css）">
+            <h3 class="panel-title">个性化 <span class="tag accent">真的能调</span></h3>
+            <div class="s-row">
+              <div><b>外观主题</b><div class="muted small">深色 / 浅色 / 跟随系统</div></div>
+              <div class="chip-row" id="themeChips">
+                <button class="chip active" data-theme-set="dark">深色</button>
+                <button class="chip" data-theme-set="light">浅色</button>
+                <button class="chip" data-theme-set="system">跟随系统</button>
+              </div>
+            </div>
+            <div class="s-row">
+              <div><b>主题色</b><div class="muted small">改的是 --accent，对应 ui_tokens.py 的 accent 槽</div></div>
+              <div class="swatches" id="accentSwatches">
+                <button class="swatch active" style="--sw:#5B8DEF" data-accent="#5B8DEF"></button>
+                <button class="swatch" style="--sw:#3B8EEA" data-accent="#3B8EEA"></button>
+                <button class="swatch" style="--sw:#9C5BEF" data-accent="#9C5BEF"></button>
+                <button class="swatch" style="--sw:#E5813B" data-accent="#E5813B"></button>
+                <button class="swatch" style="--sw:#4CAF50" data-accent="#4CAF50"></button>
+                <button class="swatch" style="--sw:#E53935" data-accent="#E53935"></button>
+              </div>
+            </div>
+            <div class="s-row">
+              <div><b>圆角大小</b><div class="muted small">改的是 --r-md（8 ~ 24px）</div></div>
+              <div class="range-wrap"><input type="range" min="8" max="24" value="12" id="radiusRange"><output id="radiusOut">12 px</output></div>
+            </div>
+            <div class="s-row">
+              <div><b>动效速度</b><div class="muted small">改的是 --speed（0.5× 慢动作 … 1.5× 疾速）</div></div>
+              <div class="range-wrap"><input type="range" min="50" max="150" value="100" id="speedRange"><output id="speedOut">1.0×</output></div>
+            </div>
+            <div class="s-row">
+              <div><b>界面动效</b><div class="muted small">关掉后所有动画立刻安静下来</div></div>
+              <label class="switch"><input type="checkbox" id="animSwitch" checked><span></span></label>
+            </div>
+            <div class="s-row">
+              <div><b>壁纸模式</b><div class="muted small">面板透底，对应 ui_tokens.py 的 wallpaper 覆盖</div></div>
+              <label class="switch"><input type="checkbox" id="wallpaperSwitch"><span></span></label>
+            </div>
+          </div>
+        </div>
+
+        <!-- 系统 -->
+        <div class="res-page" id="set-system">
+          <div class="panel card">
+            <h3 class="panel-title">系统</h3>
+            <div class="s-row"><div><b>开机自启</b><div class="muted small">开机后静默运行在托盘</div></div><label class="switch"><input type="checkbox"><span></span></label></div>
+            <div class="s-row"><div><b>更新通道</b><div class="muted small">稳定版 / 尝鲜版</div></div>
+              <select class="input slim"><option>稳定版</option><option>尝鲜版</option></select></div>
+            <div class="s-row"><div><b>检查更新</b><div class="muted small">当前版本 1.2.0</div></div><button class="btn secondary" data-toast="已经是最新版（预览演示）">检查更新</button></div>
+            <div class="s-row"><div><b>更新日志</b><div class="muted small">看看最近改了什么</div></div><button class="btn secondary" data-toast="更新日志在真实界面里是弹窗">查看更新日志</button></div>
+            <div class="s-row"><div><b>引导教程</b><div class="muted small">重新播放新手引导</div></div><button class="btn secondary" data-toast="引导教程会逐步框选真实 UI 的各个位置">重播引导教程</button></div>
+          </div>
+        </div>
+
+        <!-- 其余分类的占位（真实界面里每页都是完整功能） -->
+        <div class="res-page" id="set-backup"><div class="panel card"><h3 class="panel-title">备份</h3><p class="muted">存档备份、自动备份策略、恢复入口 —— 预览里先放个占位。</p></div></div>
+        <div class="res-page" id="set-java"><div class="panel card"><h3 class="panel-title">Java</h3><p class="muted">自动下载 / 手动选择 Java 路径、JVM 参数编辑。</p></div></div>
+        <div class="res-page" id="set-lang"><div class="panel card"><h3 class="panel-title">语言</h3><p class="muted">界面语言、语言包（第三方玩梗语言包也在这里）。</p></div></div>
+        <div class="res-page" id="set-models"><div class="panel card"><h3 class="panel-title">模型</h3><p class="muted">AI 模型管理：模型档案、额度、本地模型。</p></div></div>
+        <div class="res-page" id="set-ai"><div class="panel card"><h3 class="panel-title">AI 助手</h3><p class="muted">助手行为、技能开关、上下文注入。</p></div></div>
+        <div class="res-page" id="set-mirror"><div class="panel card"><h3 class="panel-title">镜像</h3><p class="muted">下载源与镜像站选择。</p></div></div>
+        <div class="res-page" id="set-plugins"><div class="panel card"><h3 class="panel-title">插件</h3><p class="muted">插件管理：启用 / 禁用 / 签名校验。</p></div></div>
+        <div class="res-page" id="set-about">
+          <div class="panel card">
+            <h3 class="panel-title">软件信息</h3>
+            <div class="s-row"><div><b>版本</b></div><span class="muted">1.2.0（界面预览稿 2026-11-08）</span></div>
+            <div class="s-row"><div><b>这一页是什么</b></div><span class="muted">HTML 设计预览，用于收集界面建议</span></div>
+            <div class="s-row"><div><b>反馈</b></div><button class="btn primary" id="aboutSugBtn">对整个界面提建议</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- ═══ §4 AI 模式（对应 ai_focus_mode.py：全屏对话工作台） ═══ -->
+  <div class="ai-view hidden" id="aiView" data-sug="AI 模式（全屏对话工作台）">
+    <aside class="ai-side">
+      <div class="ai-side-head">
+        <b>实例与会话</b>
+        <button class="btn primary sm" id="newChatBtn">＋ 新会话</button>
+      </div>
+      <div class="ai-session active"><span class="muted small">今天 13:20</span><br>联机生存 · 排查崩溃</div>
+      <div class="ai-session"><span class="muted small">昨天</span><br>机械动力空岛 · 配置 RCON</div>
+      <div class="ai-session"><span class="muted small">11-05</span><br>整合包追查 · 网盘链接</div>
+      <div class="grow"></div>
+      <button class="btn secondary wide" id="saveChatBtn">保存当前会话</button>
+      <button class="btn primary wide" id="aiLaunchBtn"><svg class="ic"><use href="#i-play"/></svg> 启动游戏</button>
+    </aside>
+    <section class="ai-chat">
+      <div class="ai-chat-head">
+        <h3>助手工作台</h3>
+        <div class="grow"></div>
+        <button class="btn ghost sm" id="aiExitBtn">退出 AI 模式（Esc）</button>
+      </div>
+      <div class="ai-msgs" id="aiMsgs">
+        <div class="msg amcl">
+          <div class="msg-who">AMCL</div>
+          <div class="msg-bubble">检测到「机械动力空岛」上次异常退出，Mod 冲突的可能性较大。要我看看日志、给个排查顺序吗？</div>
+        </div>
+        <div class="msg user">
+          <div class="msg-who">我</div>
+          <div class="msg-bubble">好，先看日志。</div>
+        </div>
+        <div class="msg bot">
+          <div class="msg-who">助手</div>
+          <div class="msg-bubble">行。我先找崩溃前最后加载的三个 Mod，再对照已知冲突表 ——有结果就喊你。</div>
+        </div>
+      </div>
+      <div class="ai-input-bar">
+        <input class="input bare" id="aiInput" placeholder="说点什么…（Enter 发送）">
+        <button class="btn primary" id="aiSendBtn">发送</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- ═══ §5 联机（对应 online_center.py：独立窗口） ═══ -->
+  <div class="overlay hidden" id="onlineOverlay">
+    <div class="overlay-window" data-sug="联机方案中心（独立窗口）">
+      <div class="overlay-title">
+        <b>联机 · AMCL</b>
+        <div class="grow"></div>
+        <button class="icon-btn" id="onlineClose"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="overlay-body">
+        <div class="mode-cards">
+          <div class="mode-card"><svg class="ic xl"><use href="#i-globe"/></svg><b>局域网开放</b><span class="muted small">同一路由器 / 同一热点</span></div>
+          <div class="mode-card"><svg class="ic xl"><use href="#i-chat"/></svg><b>房间联机</b><span class="muted small">开房间，朋友凭码加入</span></div>
+          <div class="mode-card"><svg class="ic xl"><use href="#i-server"/></svg><b>服务器联机</b><span class="muted small">直连 / 代理</span></div>
+        </div>
+        <h3 class="block-title">最近的房间</h3>
+        <div class="room-list">
+          <div class="room-row"><b>生存养老房</b><span class="muted small">3/10 人 · 1.20.1 Fabric</span><button class="btn primary sm" data-toast="加入房间（预览演示）">加入</button></div>
+          <div class="room-row"><b>机械动力共创</b><span class="muted small">2/6 人 · 1.19.2 Forge</span><button class="btn primary sm" data-toast="加入房间（预览演示）">加入</button></div>
+        </div>
+        <div class="room-tip muted small">本机游戏地址只在加入成功后显示 —— 信息不够就不瞎列大厅。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ §6 建议系统（本次预览新增：可交互、可提建议） ═══ -->
+  <button class="sug-fab" id="sugFab" data-tip="按 S 也能进入点评模式">
+    <svg class="ic"><use href="#i-bulb"/></svg><span>提建议</span>
+    <span class="fab-ring"></span>
+  </button>
+
+  <aside class="sug-drawer hidden" id="sugDrawer" data-sug="建议清单抽屉">
+    <div class="sug-drawer-head">
+      <b>建议清单</b>
+      <span class="muted small" id="sugCount">0 条</span>
+      <div class="grow"></div>
+      <button class="icon-btn" id="sugDrawerClose"><svg class="ic"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="sug-list" id="sugList"></div>
+    <div class="sug-drawer-foot">
+      <button class="btn secondary sm" id="sugGeneralBtn">对整体提建议</button>
+      <div class="grow"></div>
+      <button class="btn secondary sm" id="sugCopyBtn">复制 Markdown</button>
+      <button class="btn primary sm" id="sugExportBtn">下载 .md</button>
+      <button class="btn danger ghost sm" id="sugClearBtn">清空</button>
+    </div>
+  </aside>
+
+  <dialog class="sug-dialog" id="sugDialog">
+    <form method="dialog" id="sugForm">
+      <h3>提建议</h3>
+      <div class="sug-target">对【<b id="sugTargetName">整个界面</b>】</div>
+      <textarea class="input area" id="sugText" placeholder="这里怎么改会更好？动效 / 操作 / 好看程度都可以吐槽…" rows="4"></textarea>
+      <div class="sug-field">
+        <span class="muted small">类别</span>
+        <div class="chip-row" id="sugCat">
+          <button type="button" class="chip active" data-cat="布局">布局</button>
+          <button type="button" class="chip" data-cat="动效">动效</button>
+          <button type="button" class="chip" data-cat="操作">操作</button>
+          <button type="button" class="chip" data-cat="美观">美观</button>
+          <button type="button" class="chip" data-cat="文案">文案</button>
+          <button type="button" class="chip" data-cat="其它">其它</button>
+        </div>
+      </div>
+      <div class="sug-field">
+        <span class="muted small">优先级</span>
+        <div class="chip-row" id="sugPrio">
+          <button type="button" class="chip" data-prio="低">低</button>
+          <button type="button" class="chip active" data-prio="中">中</button>
+          <button type="button" class="chip" data-prio="高">高</button>
+        </div>
+      </div>
+      <div class="dialog-foot">
+        <button class="btn ghost" value="cancel">取消</button>
+        <button class="btn primary" id="sugSaveBtn" value="save">记下来</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 提示气泡（点评模式下跟随鼠标显示模块名） -->
+  <div class="sug-hover-tag hidden" id="sugHoverTag"></div>
+
+  <!-- ═══ §7 Toast 容器 ═══ -->
+  <div class="toasts" id="toasts"></div>
+</div>
+
+<!-- ═══ 图标 sprite（对齐 theme_icon.py：单色描边图标，跟随主题色） ═══ -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7L12 12l8.7-5"/><path d="M12 22V12"/></symbol>
+    <symbol id="i-package" viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></symbol>
+    <symbol id="i-puzzle" viewBox="0 0 24 24"><path d="M10 3h4v2.5a1.5 1.5 0 1 0 3 0V3h4v4h-2.5a1.5 1.5 0 1 0 0 3H21v4h-2.5a1.5 1.5 0 1 0 0 3H21v4h-4v-2.5a1.5 1.5 0 1 0-3 0V21h-4v-4H7.5a1.5 1.5 0 1 1 0-3H10v-4H7.5a1.5 1.5 0 1 1 0-3H10z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+    <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 2v6M15 2v6"/><path d="M6 8h12v3a6 6 0 0 1-12 0z"/><path d="M12 17v5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4l14 8-14 8z"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><path d="M6 6h.01M6 18h.01"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></symbol>
+    <symbol id="i-min" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-max" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></symbol>
+    <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 15l.9 2.4L22 18.5l-2.1.9L19 22l-.9-2.6-2.1-.9 2.1-1.1z"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8z"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></symbol>
+    <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/></symbol>
+    <symbol id="i-import" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 8l5-5 5 5"/><path d="M12 3v12"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></symbol>
+  </defs>
+</svg>
+
+<script src="app.js"></script>
+</body>
+</html>

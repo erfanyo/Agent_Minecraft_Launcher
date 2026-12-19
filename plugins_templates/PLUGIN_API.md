@@ -50,22 +50,17 @@ PLUGIN_DEFAULT_ENABLED = False          # 默认关闭,靠「检测到 mod」再
 WATCH_MODS = ("tacz", "timeless_and_classics")
 
 def register(api):
-    def build(ctx):
-        # ctx: instance_id / instance_dir / game_dir / has_mod(*keys) / open_dir() / status()
-        return PackFolderPanel(os.path.join(ctx.instance_dir, "tacz", "gunpack"),
-                               hint="枪包放进 tacz/gunpack…", on_status=ctx.status)
-    api.register_instance_section("枪包(TACZ)", build, watch_mods=WATCH_MODS)
+    source = """import QtQuick
+import QtQuick.Controls.Basic
+Button { signal openFolder(); text: "打开枪包目录"; onClicked: openFolder() }
+"""
+    def setup(root, ctx):
+        root.openFolder.connect(lambda: ctx.open_dir(os.path.join(ctx.instance_dir, "tacz", "gunpack")))
+    api.register_instance_section("枪包(TACZ)", api.qml_page(source, setup), watch_mods=WATCH_MODS)
 ```
 
-要点:
+留空 `watch_mods` 会始终显示该分区。声明 `WATCH_MODS` 并设置 `PLUGIN_DEFAULT_ENABLED = False` 后，检测到匹配 Mod 时会提示用户启用插件。
 
-- `build_fn(ctx)` 返回 `QWidget`;`ctx` 只给实例标识、目录和目录操作,**不要**去够启动器内部对象;
-- `watch_mods` 留空 = 分区总是出现;填了 = 只在实例真装了对应 mod 时出现;
-- 声明 `WATCH_MODS` + `PLUGIN_DEFAULT_ENABLED = False`,装了该 mod 的用户启动时会收到
-  **一次**「要不要启用这个插件」的提示(拒绝后不再问);
-- 核心已有通用面板 `pack_folder_ui.PackFolderPanel`(列目录/导入/删除/拖放),
-  目录是 mod 自己生成的就传 `read_only=True`。**动手前先看真实目录**,别把
-  mod 生成的数据目录当成「丢文件进去」的目录。
 ### 图钉上下文（API v1 的兼容扩展）
 
 `api.bind_ai_context(widget, context_id, name, description, provider=None)`
@@ -111,7 +106,7 @@ def register(api):
 ```
 
 ### 2.2 `register_main_tab` / `register_settings_page`
-两者 `build_fn()` 都返回一个 `QWidget`；`register_main_tab` 与 下载新资源/联机/设置 平级，`register_settings_page` 在设置左菜单单开一行。
+两者均接收 `api.qml_page(source, setup)`；`register_main_tab` 与 下载新资源/联机/设置 平级，`register_settings_page` 在设置左菜单单开一行。
 不要再用“注册一个嵌进插件管理页的普通页面”这类模糊入口：需要常用入口就注册主标签页，需要配置就注册设置页，
 **只在某个实例里才有意义的页面**（皮肤/枪包/原理图这类 mod 专属目录）注册实例详情分区（见 2.1.1）。
 

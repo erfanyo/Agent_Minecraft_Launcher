@@ -7,10 +7,27 @@ from launcher_app.instances.instance_catalog_service import fingerprint
 
 
 class RefreshTests(unittest.TestCase):
+    def test_refresh_rescans_only_after_moving_a_base_version(self):
+        from launcher_app.instances.instances import scan_instances
+        with tempfile.TemporaryDirectory() as root:
+            versions = Path(root, 'versions')
+            for name, metadata in [('1.20', '{}'), ('example', '{"inheritsFrom":"1.20"}')]:
+                folder = versions / name
+                folder.mkdir(parents=True)
+                (folder / (name + '.json')).write_text(metadata)
+            (versions / '1.20' / '1.20.jar').touch()
+            service = InstanceCatalogService(lambda: root, lambda i: str(versions / i))
+            with patch('launcher_app.instances.instance_catalog_service.scan_instances', wraps=scan_instances) as scan:
+                self.assertEqual([i['id'] for i in service.refresh()], ['example'])
+                self.assertEqual(scan.call_count, 2)
+                scan.reset_mock()
+                self.assertEqual([i['id'] for i in service.refresh()], ['example'])
+                scan.assert_called_once_with(root)
+
     def test_remove_game_path_preserves_files_and_switches(self):
         from types import SimpleNamespace
         from PySide6.QtWidgets import QMessageBox
-        from launcher_app.ui.version_home import VersionHome
+        from launcher_app.ui.version_home import VersionHomeController as VersionHome
         with tempfile.TemporaryDirectory() as root:
             current = Path(root, 'custom')
             current.mkdir()
@@ -56,46 +73,40 @@ class RefreshTests(unittest.TestCase):
             self.assertEqual(ready, fingerprint(root))
 
     def test_cancel_keeps_game_directory(self):
-        from PySide6.QtWidgets import QApplication, QLineEdit, QFileDialog
+        from PySide6.QtWidgets import QApplication, QLineEdit
         from settings.center import SettingsCenter
         app = QApplication.instance() or QApplication([])
         owner = Mock()
-        owner.game_dir_edit = QLineEdit('E:/test/.minecraft')
-        with patch.object(QFileDialog, 'getExistingDirectory', return_value='') as dialog:
+        owner.game_page.rootObject.return_value.property.return_value = 'E:/test/.minecraft'
+        with patch('launcher_app.ui.file_picker.pick_folder', return_value='') as dialog:
             SettingsCenter._browse_game_dir(owner)
-        self.assertEqual(owner.game_dir_edit.text(), 'E:/test/.minecraft')
-        self.assertEqual(dialog.call_args.args[3], QFileDialog.Option.DontUseNativeDialog)
+        owner._set_game_dir.assert_not_called()
+        self.assertEqual(dialog.call_args.args[2], 'E:/test/.minecraft')
 
     def test_home_path_combo_rebuild_does_not_emit_change(self):
-        from PySide6.QtWidgets import QApplication, QComboBox
-        from launcher_app.ui.version_home import VersionHome
-        app = QApplication.instance() or QApplication([])
+        from launcher_app.ui.version_home import VersionHomeController as VersionHome
         owner = Mock()
-        owner.game_dir_combo = QComboBox()
         owner._game_dirs.return_value = ['D:/other/.minecraft']
-        changed = Mock()
-        owner.game_dir_combo.currentIndexChanged.connect(changed)
-        with patch('settings.load_settings', return_value={
-                'game_dir': 'E:/test/.minecraft',
-                'game_dirs_history': ['D:/other/.minecraft']}):
+        with patch('settings.load_settings', return_value={'game_dir': 'E:/test/.minecraft'}):
             VersionHome._fill_game_dir_combo(owner)
-        changed.assert_not_called()
-        self.assertEqual(owner.game_dir_combo.itemData(0), 'E:/test/.minecraft')
-        self.assertEqual(owner.game_dir_combo.itemData(owner.game_dir_combo.count() - 1), '__add__')
+        props = dict(call.args for call in owner.storage_selector.rootObject().setProperty.call_args_list)
+        self.assertEqual([r['path'] for r in props['paths']],
+                         ['E:/test/.minecraft', 'D:/other/.minecraft', '__add__'])
+        owner._set_game_dir.assert_not_called()
 
     def test_home_cancel_only_restores_combo(self):
-        from PySide6.QtWidgets import QApplication, QFileDialog
-        from launcher_app.ui.version_home import VersionHome
+        from PySide6.QtWidgets import QApplication
+        from launcher_app.ui.version_home import VersionHomeController as VersionHome
         app = QApplication.instance() or QApplication([])
         owner = Mock()
-        with patch.object(QFileDialog, 'getExistingDirectory', return_value='') as dialog:
+        with patch('launcher_app.ui.version_home.pick_folder', return_value='') as dialog:
             VersionHome._add_new_game_dir(owner)
         owner._fill_game_dir_combo.assert_called_once_with()
         owner._set_game_dir.assert_not_called()
-        self.assertEqual(dialog.call_args.args[3], QFileDialog.Option.DontUseNativeDialog)
+        self.assertTrue(dialog.called)
 
     def test_home_path_change_requests_one_refresh(self):
-        from launcher_app.ui.version_home import VersionHome
+        from launcher_app.ui.version_home import VersionHomeController as VersionHome
         owner = Mock()
         owner._game_dirs.return_value = []
         with patch('settings.load_settings', return_value={}) as load, \

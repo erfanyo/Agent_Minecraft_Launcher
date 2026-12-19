@@ -2,7 +2,7 @@ import copy
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject
 from launcher_app.core import i18n
 from launcher_app.ui.instance_manager import InstanceManagerDialog
 
@@ -22,13 +22,32 @@ def test_translated_labels_keep_original_command_identity(qtbot, monkeypatch, tm
     view._inst_base = '1.20.1'
     panel = view._build_command_tab()
     qtbot.addWidget(panel)
-    assert view.cmd_cat_combo.currentData() == '天气/时间'
-    assert view.cmd_cat_combo.currentText() == i18n.t('天气/时间')
-    first = view.cmd_template_list.item(0)
-    expected_name = view.cmd_templates['天气/时间'][0][0]
-    assert first.data(Qt.ItemDataRole.UserRole) == expected_name
-    assert first.text() == i18n.t(expected_name)
-    assert view._cmd_build_command() == 'weather rain'
-    # Category lookup must use the unchanged source ID, never translated text.
-    view.cmd_cat_combo.setCurrentIndex(1)
-    assert view._cmd_current_template() is not None
+    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ai.command_templates import BUCKET_TEMPLATES, version_bucket
+    root = panel.rootObject()
+    category = root.findChild(QObject, "category")
+    template = root.findChild(QObject, "templates")
+    preview = root.findChild(QObject, "commandPreview")
+    assert category.property("currentText") == i18n.t("天气/时间")
+    assert template.property("currentText") == i18n.t(BUCKET_TEMPLATES[version_bucket("1.20.1")]["天气/时间"][0][0])
+    assert preview.property("text") == "weather rain"
+    category.setProperty("currentIndex", 1)
+    assert template.property("currentIndex") == 0
+    assert preview.property("text") and preview.property("text") != "weather rain"
+
+def test_custom_commands_are_bound_to_each_instance(qtbot, tmp_path):
+    import json
+    view = InstanceManagerDialog()
+    qtbot.addWidget(view)
+    pages = []
+    for name in ("first", "second"):
+        view.set_instance({"id": name, "base": "1.20.1"}, str(tmp_path))
+        view.shell.switch_by_label(i18n.t("指令库"))
+        root = view.shell.stack.currentWidget().rootObject()
+        root.add.emit(name, "say hello\nsay again")
+        pages.append(tmp_path / "versions" / name / ".bridge/custom_commands.json")
+    root.remove.emit(0, "first", "say hello\nsay again")
+    assert json.loads(pages[1].read_text())["commands"][0]["name"] == "second"
+    root.remove.emit(0, "second", "say hello\nsay again")
+    assert json.loads(pages[1].read_text())["commands"] == []
+    assert json.loads(pages[0].read_text())["commands"][0]["name"] == "first"

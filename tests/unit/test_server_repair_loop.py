@@ -8,9 +8,8 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtWidgets import QApplication, QMessageBox
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QListWidgetItem
 
-from launcher_app.servers.server_center import ServerCenter
+from tests.unit.legacy_server_center import ServerCenter
 
 
 class ServerRepairLoopTests(unittest.TestCase):
@@ -30,7 +29,7 @@ class ServerRepairLoopTests(unittest.TestCase):
             {'file': 'content.jar', 'name': 'Content', 'level': 'high',
              'reason': '日志中该类加载失败', 'evidence': 'missing dependency'},
         ]}
-        with patch('launcher_app.servers.server_center.QMessageBox.question',
+        with patch('launcher_app.servers.server_center.task_question',
                    return_value=QMessageBox.StandardButton.Yes), \
                 patch('launcher_app.ai.agent_tools.set_server_mod_enabled', return_value='已停用 etf.jar.disabled') as disable, \
                 patch('launcher_app.servers.server_center.QTimer.singleShot') as schedule:
@@ -93,7 +92,7 @@ class ServerRepairLoopTests(unittest.TestCase):
         panel._repair = {'id': 'server-test', 'session': 'one',
                          'processing': False, 'attempted': set(),
                          'disabled': [], 'ready': True}
-        with patch('launcher_app.servers.server_center.QMessageBox.information') as notice, \
+        with patch('launcher_app.servers.server_center.task_notice') as notice, \
                 patch.object(panel, '_run') as run:
             panel._poll_repair({'id': 'server-test'},
                                {'sessionId': 'one', 'running': True})
@@ -105,13 +104,12 @@ class ServerRepairLoopTests(unittest.TestCase):
     def test_restore_reenables_only_last_tests_mods(self):
         with tempfile.TemporaryDirectory() as root:
             panel = ServerCenter()
-            item = QListWidgetItem('Test')
-            item.setData(Qt.ItemDataRole.UserRole, {'id': 'server-test', 'path': root})
-            panel.list.addItem(item)
-            panel.list.setCurrentItem(item)
+            with patch('launcher_app.servers.server_center.list_servers', return_value=[
+                    {'id': 'server-test', 'path': root, 'name': 'Test', 'report': {}}]):
+                panel.refresh()
             panel._last_repair = {'id': 'server-test', 'disabled': ['etf.jar']}
             with patch.object(panel, 'is_running', return_value=False), \
-                    patch('launcher_app.servers.server_center.QMessageBox.question',
+                    patch('launcher_app.servers.server_center.task_question',
                           return_value=QMessageBox.StandardButton.Yes), \
                     patch('launcher_app.ai.agent_tools.set_server_mod_enabled',
                           return_value='已启用 etf.jar') as enable:

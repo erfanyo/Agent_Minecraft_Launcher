@@ -22,7 +22,7 @@ RELEASES_API = f"https://api.github.com/repos/{REPO}/releases"
 LAUNCHER_ASSET = "AgentMinecraftLauncher.exe"
 
 # 当前启动器版本(发版时改这里 + 打同版本 tag)
-VERSION = "1.2.0"
+VERSION = "2.0.0-alpha"
 
 _HEADERS = {"User-Agent": "AgentMinecraftLauncher-Updater/{}".format(VERSION)}
 

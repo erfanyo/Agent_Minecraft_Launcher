@@ -13,7 +13,24 @@
 
 ## [Unreleased]
 
-暂无待发布条目。
+### 修复
+
+- 修复新版首页微软正版登录报 `QObject.__init__` 参数类型错误；正版/离线登录方式菜单改为新版深色样式，支持再次点击收回与触屏单击展开，账号内联确认改为浮层，不再挤压首页排版。
+- 修复设置页滚动时下拉菜单停留在原地的问题：滚动时自动关闭设置页内的弹出菜单。
+- 修复 AI 浮窗边缘缩放报 `QQuickView has no attribute windowHandle`；悬浮球启动后不再误显示 1 个进行中任务。
+- 启动主路径进一步减少 QtWidgets 依赖：`settings`、`os_platform`、`launcher_app` 不再直接 import QtWidgets，主要旧 QuickSurface 包装改为按需加载（遗留 QuickSurface/QQuickWidget 路径仍保留）。
+
+## [v2.0.0-alpha] - 2026-12-16
+
+2.0 的首个 alpha，主题是全面 QML 与 QML-only 插件页面。
+
+### QML 与插件
+
+- 启动器版本号升到 `2.0.0-alpha`；主窗口、AI 侧栏、设置、皮肤编辑器、状态球/状态气泡以及各工作区页面迁入共享 QML 场景；MainWindow 不再使用 QMainWindow/QDockWidget/BackgroundWidget 包装层。
+- 新插件规范见 `docs/plugin-spec-2.0.md`：`PLUGIN_API_VERSION = 2`，外部插件页面只能使用 `api.qml_page(...)`；不再提供 QWidget 页面回退。过渡期仍接受只含 QML 页面的 API 1 插件。
+- 插件模板 `plugins_templates/hello.py` 改为 QML-only 示例。
+- 标准版 exe 不再内置 llama.cpp 与本地模型；二者改为单独的 `AgentMinecraftLauncher-Windows-LocalAI-Runtime.zip` 可选运行包，用户按需下载并解压到启动器目录后使用本地 AI。
+- 旧的 `AIChatDock`、`WorkspaceSceneTabs`、`SkinPage`、`DownloadIndicator`、`StatusBubble` 等包装类保留给直接构造与旧测试；真实 MainWindow 不再用它们作为页面宿主。
 
 ## [v1.2.0] - 2026-10-29
 

@@ -12,17 +12,9 @@ import os
 import sys
 import threading
 
-from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (
-    QApplication,
-    QDialog,
-    QHBoxLayout,
-    QLabel,
-    QMessageBox,
-    QPushButton,
-    QVBoxLayout,
-)
+from PySide6.QtCore import QObject, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QGuiApplication
+from launcher_app.ui.workspace.quick_dialog import QuickDialog
 
 import launcher_app.core.updater as updater
 import paths
@@ -37,13 +29,16 @@ class _UpdateSignals(QObject):
     failed = Signal(str)
 
 
-class UpdateDialog(QDialog):
+class UpdateDialog(QuickDialog):
     """检查更新:AMCL 启动器 + bridge-mod(从 GitHub Releases 拉取)"""
 
     def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(t("CHECK_FOR_UPDATES_ALT"))
-        self.setMinimumWidth(440)
+        super().__init__(parent, "Updater.qml", t("CHECK_FOR_UPDATES_ALT"), (540, 350), {
+            "labels": {"launcher": t("AMCL_LAUNCHER"), "bridge": t("BRIDGE_MOD"),
+                       "release": t("OPEN_RELEASE_PAGE"), "close": t("CLOSE"), "ok": t("确定")},
+            "launcherStatus": t("AMCL 启动器: 正在检查..."), "bridgeStatus": t("bridge-mod: 正在检查..."),
+            "downloadText": t("DOWNLOAD_UPDATE"),
+        })
         self.sig = _UpdateSignals()
         self.sig.checked.connect(self._refresh)
         self.sig.progress.connect(self._on_progress)
@@ -52,33 +47,9 @@ class UpdateDialog(QDialog):
         self.result = {"launcher": None, "bridge": None, "error": ""}
         self._pending_update_bat = ""
 
-        self.launcher_label = QLabel(t('AMCL 启动器: 正在检查...'))
-        self.bridge_label = QLabel(t('bridge-mod: 正在检查...'))
-        self.launcher_btn = QPushButton(t("DOWNLOAD_UPDATE"))
-        self.launcher_btn.setVisible(False)
-        self.launcher_btn.clicked.connect(self._do_launcher_update)
-        self.bridge_btn = QPushButton(t("OPEN_RELEASE_PAGE"))
-        self.bridge_btn.setVisible(False)
-        self.bridge_btn.clicked.connect(
-            lambda: QDesktopServices.openUrl(QUrl(updater.RELEASES_API)))
-        close_btn = QPushButton(t("CLOSE"))
-        close_btn.clicked.connect(self.accept)
-
-        row = QHBoxLayout()
-        row.addWidget(close_btn)
-        row.addStretch()
-
-        layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(t("AMCL_LAUNCHER")))
-        layout.addWidget(self.launcher_label)
-        layout.addWidget(self.launcher_btn)
-        layout.addSpacing(10)
-        layout.addWidget(QLabel(t("BRIDGE_MOD")))
-        layout.addWidget(self.bridge_label)
-        layout.addWidget(self.bridge_btn)
-        layout.addSpacing(10)
-        layout.addLayout(row)
-
+        self.content.download.connect(self._do_launcher_update)
+        self.content.releasePage.connect(lambda: QDesktopServices.openUrl(QUrl(updater.RELEASES_API)))
+        self.content.applyUpdate.connect(self._apply_update)
         threading.Thread(target=self._check, daemon=True).start()
 
     def _check(self):
@@ -92,8 +63,8 @@ class UpdateDialog(QDialog):
     def _refresh(self):
         err = self.result.get("error")
         if err:
-            self.launcher_label.setText(t('检查失败: {v0}').format(v0=(err[:120])))
-            self.bridge_label.setText("—")
+            self.content.setProperty("launcherStatus", t('检查失败: {v0}').format(v0=(err[:120])))
+            self.content.setProperty("bridgeStatus", "—")
             return
         # AMCL
         upd = self.result.get("launcher")
@@ -101,30 +72,30 @@ class UpdateDialog(QDialog):
         if upd:
             new_ver = upd["version"]
             if updater.parse_version(new_ver) <= updater.parse_version(cur):
-                self.launcher_label.setText(t('AMCL 启动器: 已是最新 (v{v0}) ✅').format(v0=(cur)))
+                self.content.setProperty("launcherStatus", t('AMCL 启动器: 已是最新 (v{v0}) ✅').format(v0=(cur)))
             else:
-                self.launcher_label.setText(
+                self.content.setProperty("launcherStatus",
                     t('AMCL 启动器: 当前 v{v0} → 发现新版本 {v1}').format(v0=(cur), v1=(new_ver)))
-                self.launcher_btn.setVisible(True)
+                self.content.setProperty("available", True)
         else:
-            self.launcher_label.setText(
+            self.content.setProperty("launcherStatus",
                 t('AMCL 启动器: 当前 v{v0}(未能获取最新版本,请检查网络)').format(v0=(cur)))
         # bridge-mod
         br = self.result.get("bridge")
         if br:
-            self.bridge_label.setText(
+            self.content.setProperty("bridgeStatus",
                 t('bridge-mod: 本地 {v0} → GitHub {v1}').format(v0=(BRIDGE_MOD_VERSION), v1=(br['version'])))
-            self.bridge_btn.setVisible(True)
+            self.content.setProperty("hasBridge", True)
         else:
-            self.bridge_label.setText(
+            self.content.setProperty("bridgeStatus",
                 t('bridge-mod: 本地 {v0}(未能获取最新版本)').format(v0=(BRIDGE_MOD_VERSION)))
 
     def _do_launcher_update(self):
         info = self.result.get("launcher")
-        if not info:
+        if not info or self.content.property("busy"):
             return
-        self.launcher_btn.setEnabled(False)
-        self.launcher_btn.setText(t('下载中 0%'))
+        self.content.setProperty("busy", True)
+        self.content.setProperty("downloadText", t('下载中 0%'))
         exe_path = (sys.executable if getattr(sys, "frozen", False)
                     else os.path.join(paths.BASE_DIR, updater.LAUNCHER_ASSET))
         update_dir = os.path.join(paths.BASE_DIR, "AMCL", "update")
@@ -147,21 +118,24 @@ class UpdateDialog(QDialog):
 
     def _on_progress(self, done, total):
         pct = int(done * 100 / total) if total else 0
-        self.launcher_btn.setText(t('下载中 {v0}%').format(v0=(pct)))
+        self.content.setProperty("downloadText", t('下载中 {v0}%').format(v0=(pct)))
 
     def _on_downloaded(self):
-        QMessageBox.information(
-            self, t("UPDATE"),
-            t("UPDATE_DOWNLOADED_THE_APP_WILL_RESTART"))
+        self.content.setProperty("ready", True)
+        self.content.setProperty("message", t("UPDATE_DOWNLOADED_THE_APP_WILL_RESTART"))
+
+    def _apply_update(self):
+        if not self.content.property("ready"):
+            return
+        self.content.setProperty("ready", False)
         try:
             updater.run_update_bat(self._pending_update_bat)
         except Exception as e:
             self._on_failed(str(e))
             return
-        QTimer.singleShot(300, QApplication.instance().quit)
+        QTimer.singleShot(300, QGuiApplication.instance().quit)
 
     def _on_failed(self, msg):
-        self.launcher_btn.setEnabled(True)
-        self.launcher_btn.setText(t("DOWNLOAD_UPDATE"))
-        QMessageBox.warning(self, t("UPDATE_FAILED"),
-                            t('下载/替换失败:{v0}').format(v0=(msg[:200])))
+        self.content.setProperty("busy", False)
+        self.content.setProperty("downloadText", t("DOWNLOAD_UPDATE"))
+        self.content.setProperty("message", t("UPDATE_FAILED") + " · " + t('下载/替换失败:{v0}').format(v0=msg[:200]))

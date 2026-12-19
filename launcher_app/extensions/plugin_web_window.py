@@ -9,8 +9,8 @@ MAX_MESSAGE = 8 * 1024 * 1024
 
 def open_web_window(title, html, *, handlers=None, width=1100, height=760, on_error=None):
     from PySide6.QtCore import QProcess, QThread
-    from PySide6.QtWidgets import QApplication, QMessageBox
-    app = QApplication.instance()
+    from PySide6.QtGui import QGuiApplication
+    app = QGuiApplication.instance()
     if app is None or QThread.currentThread() != app.thread():
         raise RuntimeError('网页窗口必须从 GUI 线程打开')
     if not isinstance(title, str) or not title.strip() or not isinstance(html, str):
@@ -51,7 +51,8 @@ def open_web_window(title, html, *, handlers=None, width=1100, height=760, on_er
             if on_error:
                 on_error(message)
             else:
-                QMessageBox.warning(None, '插件网页窗口', message)
+                from launcher_app.ui.confirmation import modal_choice
+                modal_choice(None, '插件网页窗口', message, ['关闭'])
 
         def receive(self):
             self.buffer += bytes(self.process.readAllStandardOutput())

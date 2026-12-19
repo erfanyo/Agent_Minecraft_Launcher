@@ -131,8 +131,24 @@ def _inline(text: str) -> str:
     return _BOLD_RE.sub(r"<b>\1</b>", html.escape(text))
 
 
+def changelog_rows(entries: list | None) -> list:
+    """Flatten parsed entries into safe, structured rows for native QML delegates."""
+    rows = []
+    for entry in entries or []:
+        rows.append({
+            "kind": "version", "text": _inline(entry["version"]),
+            "date": _inline(entry["date"]) if entry["date"] else "",
+        })
+        for group in entry["groups"]:
+            if group["title"]:
+                rows.append({"kind": "group", "text": _inline(group["title"]), "date": ""})
+            for item in group["items"]:
+                rows.append({"kind": "item", "text": _inline(item), "date": ""})
+    return rows
+
+
 def changelog_html(entries: list | None = None) -> str:
-    """把解析结果排成一段可在 QTextBrowser 里显示的 HTML。
+    """把解析结果排成一段兼容旧调用方的 HTML。
 
     entries 缺省时重新从 GitHub 拉取。若仍然为空(拉取失败/网络不可用),
     返回一段说明文案,保证「更新日志」页始终有内容可读。

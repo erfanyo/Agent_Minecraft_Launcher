@@ -14,23 +14,6 @@ class CardTests(unittest.TestCase):
         self.assertEqual(environment_label({'formats': []}), '')
         self.assertEqual(environment_label({'formats': ['forge']}), '适用端未知')
         self.assertEqual(environment_label({'formats': ['fabric'], 'environment': 'client'}), '仅客户端')
-    def test_render(self):
-        from PySide6.QtWidgets import QApplication, QListWidget, QListWidgetItem
-        from PySide6.QtCore import Qt
-        from launcher_app.ui.installed_resource_cards import CardLoader
-        app = QApplication.instance() or QApplication([])
-        widget = QListWidget()
-        item = QListWidgetItem('example.jar')
-        item.setData(Qt.ItemDataRole.UserRole, 'example.jar')
-        widget.addItem(item)
-        loader = CardLoader(widget)
-        loader.apply(0, [('example.jar', {'name': '测试卡片', 'description': '说明', 'warning': '不兼容'})])
-        widget.resize(480, 150)
-        widget.show()
-        app.processEvents()
-        self.assertFalse(widget.grab().isNull())
-        widget.close()
-
     def test_versions(self):
         self.assertTrue(incompatible_version('1.19.2', '[1.20,1.21)'))
         self.assertFalse(incompatible_version('1.20.1', '[1.20,1.21)'))

@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 from PySide6.QtWidgets import QApplication, QPushButton
+from PySide6.QtCore import QObject
 
 import launcher_app.ui.pack_folder_ui as pui
 
@@ -23,7 +24,11 @@ def _write(path, text='x'):
 
 
 def _buttons(panel) -> list:
-    return [b.text() for b in panel.findChildren(QPushButton)]
+    def walk(item):
+        for child in item.childItems():
+            yield child
+            yield from walk(child)
+    return [b.property("text") for b in walk(panel.root) if b.isVisible() and hasattr(b, "click")]
 
 
 class PanelTests(unittest.TestCase):
@@ -38,23 +43,23 @@ class PanelTests(unittest.TestCase):
         _write(os.path.join(self.root, 'MyPack', 'inner.txt'))
         panel = pui.PackFolderPanel(self.root, exts=('.nbt',))
         self.addCleanup(panel.deleteLater)
-        texts = [panel.list.item(i).text() for i in range(panel.list.count())]
+        texts = [row["label"] for row in panel.root.property("entries")]
         self.assertTrue(any(t.startswith('a.nbt') for t in texts))
         self.assertTrue(any(t.startswith('MyPack') for t in texts))
         self.assertFalse(any('notes.txt' in t for t in texts))
-        self.assertIn('2 个 · 共 2 个文件', panel.summary.text())
+        self.assertIn('2 个 · 共 2 个文件', panel.root.property("summary"))
 
     def test_empty_folder_shows_hint_row(self):
         os.makedirs(self.root, exist_ok=True)
         panel = pui.PackFolderPanel(self.root)
         self.addCleanup(panel.deleteLater)
-        self.assertEqual(panel.list.count(), 1)
-        self.assertIn('空', panel.summary.text())
+        self.assertEqual(len(panel.root.property("entries")), 0)
+        self.assertIn('空', panel.root.property("summary"))
 
     def test_missing_folder_is_not_an_error(self):
         panel = pui.PackFolderPanel(os.path.join(self._temp.name, 'nope'))
         self.addCleanup(panel.deleteLater)
-        self.assertEqual(panel.summary.text(), '空')
+        self.assertEqual(panel.root.property("summary"), '空')
 
     def test_writable_panel_has_import_and_delete(self):
         os.makedirs(self.root, exist_ok=True)
@@ -82,7 +87,7 @@ class PanelTests(unittest.TestCase):
         self.addCleanup(panel.deleteLater)
         panel.import_paths([source])
         self.assertTrue(os.path.isfile(os.path.join(self.root, 'brand.nbt')))
-        texts = [panel.list.item(i).text() for i in range(panel.list.count())]
+        texts = [row["label"] for row in panel.root.property("entries")]
         self.assertTrue(any('brand.nbt' in t for t in texts))
         self.assertEqual(said, ['已导入 1 项'])
 
@@ -91,7 +96,7 @@ class PanelTests(unittest.TestCase):
         panel = pui.PackFolderPanel(self.root, exts=('.badiff',), recursive=True,
                                     read_only=True)
         self.addCleanup(panel.deleteLater)
-        self.assertEqual(panel.list.item(0).text(), 'com/demo/Thing.badiff')
+        self.assertEqual(panel.root.property("entries")[0]["label"], 'com/demo/Thing.badiff')
 
     def test_selected_paths_ignores_placeholder(self):
         os.makedirs(self.root, exist_ok=True)
@@ -110,7 +115,30 @@ class PanelTests(unittest.TestCase):
         panel.reload()
         self.assertEqual(outcome['removed'], ['gone.nbt'])
         self.assertTrue(os.path.isfile(keep))
-        self.assertEqual(panel.list.count(), 1)
+        self.assertEqual(len(panel.root.property("entries")), 1)
+
+    def test_delete_uses_inline_confirmation(self):
+        gone = _write(os.path.join(self.root, 'gone.nbt'))
+        panel = pui.PackFolderPanel(self.root, exts=('.nbt',))
+        self.addCleanup(panel.deleteLater)
+        panel.root.setProperty("selected", [gone])
+        panel.root.eraseRequested.emit()
+        QApplication.processEvents()
+        confirm = panel.root.findChild(QObject, "packConfirmDelete")
+        self.assertIsNotNone(confirm)
+        self.assertTrue(confirm.property("visible"))
+        self.assertIn('gone.nbt', panel.root.property("confirmDeleteText"))
+        self.assertTrue(os.path.isfile(gone))
+        panel.root.findChild(QObject, "packConfirmDeleteCancel").clicked.emit()
+        QApplication.processEvents()
+        self.assertFalse(confirm.property("visible"))
+        self.assertTrue(os.path.isfile(gone))
+        panel.root.eraseRequested.emit()
+        QApplication.processEvents()
+        panel.root.findChild(QObject, "packConfirmDeleteYes").clicked.emit()
+        QApplication.processEvents()
+        self.assertFalse(os.path.exists(gone))
+        self.assertFalse(confirm.property("visible"))
 
 
 if __name__ == '__main__':

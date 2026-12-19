@@ -18,78 +18,26 @@ import time
 from typing import Any, Callable, cast
 
 import requests
-from PySide6.QtCore import QObject, QMimeData, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import (
-    QColor,
-    QDrag,
-    QDesktopServices,
-    QIcon,
-    QImage,
-    QPainter,
-    QPen,
-    QPixmap,
-    QTextCursor,
-)
-from PySide6.QtWidgets import (
-    QApplication,
-    QCheckBox,
-    QComboBox,
-    QCompleter,
-    QDialog,
-    QDialogButtonBox,
-    QDockWidget,
-    QFrame,
-    QFileDialog,
-    QFormLayout,
-    QGroupBox,
-    QHBoxLayout,
-    QInputDialog,
-    QLabel,
-    QLineEdit,
-    QListWidget,
-    QListWidgetItem,
-    QListView,
-    QMenu,
-    QMessageBox,
-    QPlainTextEdit,
-    QProgressDialog,
-    QPushButton,
-    QRadioButton,
-    QSpinBox,
-    QStyle,
-    QToolButton,
-    QTabWidget,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QCursor, QDesktopServices, QImage
+from PySide6.QtGui import QGuiApplication
 
 from launcher_app.ai.ai_actions import (ALWAYS_CONFIRM_ACTIONS, PERMISSIONS, PermissionDenied, permission_instructions,
                         require_launcher_write, require_workspace_write)
 from launcher_app.ai.agent_tools import TOOL_FUNCS
 from launcher_app.ai.assistant_ui import (
-    _esc,
+    ScreenshotPicker,
     _ChatInput,
-    ChoicePopupButton,
-    AskUserPanel,
-    collect_screenshots,
-    ContextRing,
     estimate_tokens,
-    InputPreferencesPopover,
-    ModelEffortPopover,
     model_supports_vision,
-    RecentScreenshotsDialog,
-    SendWithRing,
+    assistant_text_dialog,
 )
-from launcher_app.ai.chat_view import ChatEntry, ChatView, coerce_entries
-from launcher_app.ui.ui_style import set_style, list_style, muted_color, accent_color, success_color, warning_color, danger_color, text_color, current_color, tab_style, popup_menu_style
-from launcher_app.ui.ui_background import BackgroundWidget
-from launcher_app.ui.ui_switch import ToggleSwitch, setting_switch_row
+from launcher_app.ai.chat_view import ChatEntry, ChatScene, coerce_entries
+from launcher_app.ai.model_profiles import model_context_window, model_input_modalities
+from launcher_app.ui.ui_style import muted_color, success_color, warning_color
+from launcher_app.ui.ui_notifications import inline_notice
 from settings import save_settings
 from launcher_app.ai.assistant_defaults import _CLOUD_PROVIDERS, _LOCAL_MODES
-from launcher_app.ai.settings_forms import (
-    AISettingsForm, AIQuickSettingsForm, AISettingsDialog, _limit_combo_popup,
-    _commit_combo_search, _setup_model_combo, _refresh_model_combo_search,
-)
 
 # Public compatibility exports; headless callers use the owning modules.
 from launcher_app.ai.tool_catalog import (
@@ -108,10 +56,11 @@ from launcher_app.runtime.process_metrics import (
     _CPU_HOT_C, _MEM_LOW_MB, _PRIORITY_BELOW_NORMAL, _PRIORITY_IDLE, _PRIORITY_NORMAL, _cpu_temperature, _process_cpu_percent, _set_process_priority_class, _system_available_memory_mb
 )
 # 本地推理(§8.1 拍板模型):接入路由后才启用,懒加载
-AI_DOCK_RETURN_MIME = "application/x-amcl-ai-dock-return"
+
 
 
 class _Signals(QObject):
+    run_finished = Signal()
     reply = Signal(str)
     error = Signal(str)
     no_tool = Signal()
@@ -135,578 +84,340 @@ class _Signals(QObject):
 # 本地模型类型(下拉:标签, 值)——只留「内置」;Ollama/LM Studio 已移到 _CLOUD_PROVIDERS(OpenAI 兼容 API)
 
 
-class _DockReturnButton(QToolButton):
-    """Click to toggle dock; drag the same icon back into the launcher to dock."""
+class _ScenePins:
+    """No-op pin overlay for chat controllers hosted in a shared Quick scene."""
 
-    def __init__(self, dock, parent=None):
+    def __init__(self):
+        self.records = []
+
+    def setVisible(self, visible):
+        pass
+
+    def cancel(self):
+        pass
+
+    def message(self):
+        return ""
+
+
+class _SceneButton(QObject):
+    clicked = Signal()
+
+    def __init__(self, parent=None):
         super().__init__(parent)
-        self._dock = dock
-        self._press_pos = None
+        self._visible = True
 
-    def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton and self._dock.isFloating():
-            self._press_pos = event.position().toPoint()
-            event.accept()
-            return
-        super().mousePressEvent(event)
+    def setVisible(self, visible):
+        self._visible = bool(visible)
 
-    def mouseMoveEvent(self, event):
-        if (self._press_pos is not None
-                and event.buttons() & Qt.MouseButton.LeftButton
-                and (event.position().toPoint() - self._press_pos).manhattanLength()
-                >= QApplication.startDragDistance()):
-            self._press_pos = None
-            drag = QDrag(self)
-            mime = QMimeData()
-            mime.setData(AI_DOCK_RETURN_MIME, b"ai-dock")
-            drag.setMimeData(mime)
-            pixmap = QPixmap(190, 40)
-            pixmap.fill(Qt.GlobalColor.transparent)
-            painter = QPainter(pixmap)
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(current_color('bg1')))
-            painter.drawRoundedRect(pixmap.rect().adjusted(1, 1, -1, -1), 9, 9)
-            painter.setPen(QColor(text_color()))
-            painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, "AI 助手 → 启动器")
-            painter.end()
-            drag.setPixmap(pixmap)
-            drag.setHotSpot(pixmap.rect().center())
-            main = self._dock.parentWidget()
-            if main is not None and hasattr(main, '_show_ai_dock_drop_hint'):
-                main._show_ai_dock_drop_hint()
-            try:
-                drag.exec(Qt.DropAction.MoveAction)
-            finally:
-                if main is not None and hasattr(main, '_hide_ai_dock_drop_hint'):
-                    main._hide_ai_dock_drop_hint()
-            event.accept()
-            return
-        super().mouseMoveEvent(event)
-
-    def mouseReleaseEvent(self, event):
-        if self._press_pos is not None and event.button() == Qt.MouseButton.LeftButton:
-            self._press_pos = None
-            self.click()
-            event.accept()
-            return
-        super().mouseReleaseEvent(event)
+    def isVisible(self):
+        return self._visible
 
 
-class _DockHeader(BackgroundWidget):
-    """One compact tab/drag/control row for docked and floating AI panels."""
+class _SceneSnap:
+    def follow(self):
+        pass
 
-    def __init__(self, dock, tabs):
-        super().__init__(dock)
-        self.dock = dock
-        self.tabs = tabs
-        self._system_move_active = False
-        self._drag_offset = None
-        row = QHBoxLayout(self)
-        row.setContentsMargins(6, 3, 4, 3)
-        row.setSpacing(3)
-        self.chat_button = QToolButton(self)
-        self.chat_button.setText(t('聊天'))
-        self.chat_button.setToolTip(t('AI 聊天'))
-        self.chat_button.clicked.connect(lambda: tabs.setCurrentIndex(0))
-        self.archive_button = QToolButton(self)
-        self.archive_button.setText(t('记录/归档'))
-        self.archive_button.setToolTip(t('聊天记录与归档'))
-        self.archive_button.clicked.connect(lambda: tabs.setCurrentIndex(1))
-        row.addWidget(self.chat_button)
-        row.addWidget(self.archive_button)
-        row.addStretch()
-        self.float_button = _DockReturnButton(dock, self)
-        self.float_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarNormalButton))
-        self.float_button.setFixedSize(22, 22)
-        self.float_button.clicked.connect(lambda: dock.setFloating(not dock.isFloating()))
-        self.close_button = QToolButton(self)
-        self.close_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarCloseButton))
-        self.close_button.setToolTip(t('隐藏 AI 助手'))
-        self.close_button.setFixedSize(22, 22)
-        self.close_button.clicked.connect(dock.hide)
-        row.addWidget(self.float_button)
-        row.addWidget(self.close_button)
-        self.setFixedHeight(30)
-        tabs.currentChanged.connect(self.refresh_theme)
-        self.refresh_theme()
-        self.update_floating_state(dock.isFloating())
 
-    def paintEvent(self, event):
-        super().paintEvent(event)
-        from launcher_app.ui.ui_style import current_color
-        color = QColor(current_color('bg1'))
-        color.setAlpha(45)
-        painter = QPainter(self)
-        painter.fillRect(self.rect(), color)
-        painter.end()
+class _SceneDockHeader(QObject):
+    """Compatibility facade for the floating dock header in the shared scene."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.mode_button = _SceneButton(self)
+        self.tasks_button = _SceneButton(self)
+        self.archive_button = _SceneButton(self)
+        self.chat_button = _SceneButton(self)
+        self.controls = _SceneButton(self)
+        self.snap = _SceneSnap()
 
     def refresh_theme(self, *_args):
-        from launcher_app.ui.ui_style import accent_color, current_color, muted_color, text_color
-        for index, button in enumerate((self.chat_button, self.archive_button)):
-            active = self.tabs.currentIndex() == index
-            button.setStyleSheet(
-                f'QToolButton {{ background: {current_color("tab_sel_bg") if active else "transparent"};'
-                f' color: {text_color() if active else muted_color()}; border: none;'
-                f' border-radius: 6px; padding: 3px 8px; font-weight: {"bold" if active else "normal"}; }}'
-                f'QToolButton:hover {{ color: {accent_color()}; }}')
-        for button in (self.float_button, self.close_button):
-            button.setStyleSheet(
-                f'QToolButton {{ background: transparent; color: {muted_color()};'
-                ' border: none; border-radius: 5px; }'
-                f'QToolButton:hover {{ background: {current_color("hover")}; color: {text_color()}; }}')
-        self.update()
+        pass
 
     def update_floating_state(self, floating):
-        self.float_button.setToolTip(
-            t('点击停靠；拖到主窗口左/右边缘也可停靠；双击顶部空白处停靠')
-            if floating else t('浮出 AI 助手'))
+        pass
 
-    @staticmethod
-    def _manual_move_on_xcb():
-        return QApplication.platformName() == "xcb"
-
-    def mousePressEvent(self, event):
-        # Qt's system move is required on Wayland. On X11/XWayland, some window
-        # managers accept the request but never move the undecorated dock, so
-        # move it from the pointer delta instead.
-        self._system_move_active = False
-        self._drag_offset = None
-        if event.button() == Qt.MouseButton.LeftButton and self.dock.isFloating():
-            if self._manual_move_on_xcb():
-                self._drag_offset = event.globalPosition().toPoint() - self.dock.pos()
-                event.accept()
-                return
-            window = self.dock.windowHandle()
-            self._system_move_active = bool(window is not None and window.startSystemMove())
-            # Do not pass the same press back to QDockWidget, even if the
-            # compositor declines it: Qt's own floating-dock grab interferes
-            # with subsequent Wayland presses.
-            event.accept()
-            return
-        event.ignore()
-
-    def mouseMoveEvent(self, event):
-        if self._drag_offset is not None:
-            if event.buttons() & Qt.MouseButton.LeftButton:
-                self.dock.move(event.globalPosition().toPoint() - self._drag_offset)
-                sync_wallpaper = getattr(self.dock, "_sync_wallpaper_view", None)
-                if sync_wallpaper is not None:
-                    sync_wallpaper()
-            event.accept()
-            return
-        if self._system_move_active:
-            event.accept()
-            return
-        event.ignore()
-
-    def mouseReleaseEvent(self, event):
-        if self._drag_offset is not None:
-            self._drag_offset = None
-            if event.button() == Qt.MouseButton.LeftButton:
-                self._snap_back_to_main(event.globalPosition().toPoint())
-            event.accept()
-            return
-        if self._system_move_active:
-            self._system_move_active = False
-            event.accept()
-            return
-        event.ignore()
-
-    def _snap_back_to_main(self, global_pos):
-        main = self.dock.parentWidget()
-        if main is None or not main.isVisible() or not hasattr(main, "addDockWidget"):
-            return
-        bounds = main.frameGeometry()
-        if not bounds.top() <= global_pos.y() <= bounds.bottom():
-            return
-        left = abs(global_pos.x() - bounds.left())
-        right = abs(global_pos.x() - bounds.right())
-        if min(left, right) > 36:
-            return
-        area = (Qt.DockWidgetArea.LeftDockWidgetArea if left <= right
-                else Qt.DockWidgetArea.RightDockWidgetArea)
-        main.addDockWidget(area, self.dock)
-        self.dock.setFloating(False)
-        self.dock.show()
-
-    def mouseDoubleClickEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton and self.dock.isFloating():
-            self.dock.setFloating(False)
-            event.accept()
-            return
-        event.ignore()
+    def height(self):
+        return 0
 
 
-class _FloatingDockResizeGrip(QWidget):
-    """Tell the compositor which *left* edge of a floating dock is being dragged."""
+def _bind_ai_chat(controller, host, settings, history, input, *, floating_host: bool):
+    """Initialize shared AI chat state and signals after history/input exist."""
+    controller.main = host
+    controller.settings = settings
+    controller.history = history
+    controller.input = input
+    controller._floating = getattr(controller, "_floating", False)
+    controller._features = getattr(controller, "_features", 0)
+    controller._allowed_areas = getattr(controller, "_allowed_areas", Qt.DockWidgetArea.AllDockWidgetAreas)
+    controller._widget = getattr(controller, "_widget", None)
+    controller._docked_width = getattr(controller, "_docked_width", 360)
 
-    def __init__(self, dock, edges, cursor):
-        super().__init__(dock)
-        self._dock = dock
-        self._edges = edges
-        self.setCursor(cursor)
-        self.hide()
+    controller.signals = _Signals()
+    controller.signals.run_finished.connect(controller._on_run_finished, Qt.QueuedConnection)
+    controller.signals.reply.connect(controller._on_reply)
+    controller.signals.error.connect(controller._on_error)
+    controller.signals.no_tool.connect(controller._on_no_tool)
+    controller.signals.self_test.connect(controller._on_self_test)
+    # 工具调用过程展示:worker 线程只 emit 信号,渲染回到主线程(跨线程操作 UI 会崩)
+    controller.signals.tool_called.connect(controller._show_tool)
+    # ask_user 交互:worker 线程请求 → 主线程显示输入框上方卡片 → 结果回传
+    controller.signals.user_ask.connect(controller._on_user_ask_ui)
+    controller.signals.user_ask_cancel.connect(controller._cancel_user_ask)
+    controller.signals.action_confirm.connect(controller._on_action_confirm_ui)
+    # 本地模型下载(跨线程发信号,主线程更新进度弹窗,避免跨线程碰 UI)
+    controller.signals.local_dl_start.connect(controller._start_local_download)
+    controller.signals.local_dl_progress.connect(controller._on_local_dl_progress)
+    controller.signals.local_dl_done.connect(controller._on_local_dl_done)
+    controller.signals.local_status.connect(controller._on_local_status)
+    # t13 修复:worker 线程的系统消息/上下文环更新也走队列信号(跨线程直接碰 UI 会原生崩溃)
+    controller.signals.system_msg.connect(controller._append_system)
+    controller.signals.ring_update.connect(controller._update_ctx_ring)
+    # 下载进度/结束:worker 线程报告 → 主线程写到主窗口下载日志 + 左下角圆环(详情可点开看)
+    controller.signals.dl_progress.connect(controller._on_dl_progress)
+    controller.signals.dl_done.connect(controller._on_dl_done)
+    # 用完即卸:本地推理结束 → 主线程安排闲置卸载(§5)
+    controller.signals.local_idle.connect(controller._schedule_idle_unload)
 
-    def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton and self._dock.isFloating():
-            window = self._dock.windowHandle()
-            if window is not None and window.startSystemResize(self._edges):
-                event.accept()
-                return
-        event.ignore()
+    history.form.linkChosen.connect(controller._on_anchor)
+    history.form.quoteRequested.connect(controller._quote_selected_conversation)
+    input.setPlaceholderText(t('问 AI 任何问题…(Enter 发送, Shift+Enter 换行;Ctrl+V 可粘贴图片)'))
+    input.returnPressed.connect(controller.send)
+    input.sendClicked.connect(controller.send)
+    input.stopClicked.connect(controller._stop_agent_run)
+    input.testClicked.connect(controller.self_test_tools)   # 🛠 已移进输入框,挨着发送
+    input.imageClicked.connect(controller._pick_images)
+    input.imagePasted.connect(controller._add_image_data)
+    input.recentClicked.connect(controller._pick_recent_screenshots)
+    # 导航集中在双层标头；正文工具区只保留运行状态和目标实例提示。
+    controller.top_form = history.tools
+    transcript = history.form
+    transcript.openRecords.connect(controller._show_action_history)
+    transcript.undoSetting.connect(controller._undo_last_setting)
+    controller._preference_items = {}
+    def add_option(group, label, key, description):
+        controller._preference_items.setdefault(group, []).append(dict(key=key, label=t(label) + "\n" + t(description)))
+    add_option(
+        "response_style", "普通用户语言", "plain", "重点说明结果、影响和下一步。")
+    add_option(
+        "response_style", "技术详情", "technical", "附带日志证据、版本、路径和处理细节。")
+    add_option(
+        "confirmation_mode", "每项都确认", "per_action", "每次操作前都由你确认。")
+    add_option(
+        "confirmation_mode", "备份后连续处理", "backup_continue",
+        "先备份再连续处理；恢复旧状态、换实例或改变世界时仍会询问。")
+    add_option(
+        "permission", "只读", "readonly", "AI 只能查看,不能改任何文件。")
+    add_option(
+        "permission", "日常可写", "launcher_write", "安装 Mod、改游戏和启动器设置(推荐)。")
+    add_option(
+        "permission", "工作区可写", "workspace_write", "还允许生成插件、修改启动器源码;仅在让 AI 改 AMCL 本身时开启。")
+    input.form.optionChosen.connect(controller._choose_input_option)
+    input.preferencesClicked.connect(controller._show_input_preferences)
 
+    # 模型 + 思考程度入口(发送键左边,参考 Codex):选模型 + 调思考/模拟悟程度
+    input.form.configureEffort.connect(controller._configure_effort_levels)
+    input.modelEffortClicked.connect(controller._show_model_effort)
+    input.modelSettingsClicked.connect(controller.open_settings)
 
-class AIChatDock(QDockWidget):
-    """右侧停靠的 AI 对话栏"""
+    controller.pending_images = []
+    input.form.removeImage.connect(controller._remove_image)
+    input.questionSubmitted.connect(controller._finish_user_ask)
+    input.questionCanceled.connect(controller._cancel_user_ask)
+    input.applySkin.connect(controller._apply_skin_drawing)
+    controller._pending_user_ask = None
 
-    archive_changed = Signal()
-    conversation_changed = Signal()
-
-    def __init__(self, parent, settings: dict):
-        super().__init__("AI 助手", parent)
-        self._dock_header = None
-        self.main = parent
-        self.settings = settings
-
-        self.signals = _Signals()
-        self.signals.reply.connect(self._on_reply)
-        self.signals.error.connect(self._on_error)
-        self.signals.no_tool.connect(self._on_no_tool)
-        self.signals.self_test.connect(self._on_self_test)
-        # 工具调用过程展示:worker 线程只 emit 信号,渲染回到主线程(跨线程操作 UI 会崩)
-        self.signals.tool_called.connect(self._show_tool)
-        # ask_user 交互:worker 线程请求 → 主线程显示输入框上方卡片 → 结果回传
-        self.signals.user_ask.connect(self._on_user_ask_ui)
-        self.signals.user_ask_cancel.connect(self._cancel_user_ask)
-        self.signals.action_confirm.connect(self._on_action_confirm_ui)
-        # 本地模型下载(跨线程发信号,主线程更新进度弹窗,避免跨线程碰 UI)
-        self.signals.local_dl_start.connect(self._start_local_download)
-        self.signals.local_dl_progress.connect(self._on_local_dl_progress)
-        self.signals.local_dl_done.connect(self._on_local_dl_done)
-        self.signals.local_status.connect(self._on_local_status)
-        # t13 修复:worker 线程的系统消息/上下文环更新也走队列信号(跨线程直接碰 UI 会原生崩溃)
-        self.signals.system_msg.connect(self._append_system)
-        self.signals.ring_update.connect(self._update_ctx_ring)
-        # 下载进度/结束:worker 线程报告 → 主线程写到主窗口下载日志 + 左下角圆环(详情可点开看)
-        self.signals.dl_progress.connect(self._on_dl_progress)
-        self.signals.dl_done.connect(self._on_dl_done)
-        # 用完即卸:本地推理结束 → 主线程安排闲置卸载(§5)
-        self.signals.local_idle.connect(self._schedule_idle_unload)
-
-        self.history = ChatView()
-        self.history.anchorClicked.connect(self._on_anchor)  # 自己处理链接(展开工具日志/开外部链接)
-        self.history.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.history.customContextMenuRequested.connect(self._show_history_menu)
-        self.input = _ChatInput()
-        self.input.setPlaceholderText(t('问 AI 任何问题…(Enter 发送, Shift+Enter 换行;Ctrl+V 可粘贴图片)'))
-        self.input.returnPressed.connect(self.send)
-        self.input.sendClicked.connect(self.send)
-        self.input.testClicked.connect(self.self_test_tools)   # 🛠 已移进输入框,挨着发送
-        self.input.imageClicked.connect(self._pick_images)
-        self.input.imagePasted.connect(self._add_image_data)
-        self.input.recentClicked.connect(self._pick_recent_screenshots)
-        # 顶部 Dock 标题与标签页合为一行；聊天页内只放策略与技能入口。
-        # AI 策略入口已移至发送键左边的「模型」面板(参考 Codex);顶部不再放独立策略按钮。
-        skills_btn = QPushButton(t('技能与可选功能…'))
-        skills_btn.setToolTip(t('管理 AI 技能、运行辅助和实验性工作流'))
-        skills_btn.clicked.connect(self.open_skill_manager)
-        set_style(skills_btn, lambda:
-            f"QPushButton {{ background: transparent; color: {muted_color()}; border: 1px solid {current_color('btn_border')};"
-            f" border-radius: 6px; padding: 3px 8px; }}"
-            f"QPushButton:hover {{ color: {text_color()}; border-color: {accent_color()}; }}")
-        undo_btn = QPushButton(t('撤销设置'))
-        undo_btn.setToolTip(t('撤销最近一次由 AI 完成的设置修改；Mod 安装请使用自动备份恢复'))
-        undo_btn.clicked.connect(self._undo_last_setting)
-        set_style(undo_btn, lambda:
-            f"QPushButton {{ background: transparent; color: {muted_color()}; border: 1px solid {current_color('btn_border')};"
-            f" border-radius: 6px; padding: 3px 8px; }}"
-            f"QPushButton:hover {{ color: {text_color()}; border-color: {accent_color()}; }}")
-        action_log_btn = QPushButton(t('操作记录'))
-        action_log_btn.setToolTip(t('查看 AI 修改了什么，以及可用的回退信息。'))
-        action_log_btn.setToolTip(t('查看 AI 已确认、取消或失败的操作，以及是否可回退'))
-        action_log_btn.clicked.connect(self._show_action_history)
-        set_style(action_log_btn, lambda:
-            f"QPushButton {{ background: transparent; color: {muted_color()}; border: 1px solid {current_color('btn_border')};"
-            f" border-radius: 6px; padding: 3px 8px; }}"
-            f"QPushButton:hover {{ color: {text_color()}; border-color: {accent_color()}; }}")
-        top_row = QHBoxLayout()
-        top_row.setContentsMargins(2, 0, 2, 0)
-        # 本地模型状态(未下载/下载中/已就绪/推理中),仅本地 provider 时显示
-        self.local_status_label = QLabel("")
-        self.local_status_label.setVisible(False)
-        top_row.addSpacing(6)
-        top_row.addWidget(self.local_status_label)
-        top_row.addStretch()
-        top_row.addWidget(skills_btn)
-
-        # 「偏好」气泡面板:操作确认 / 文件权限 两项收在一起,
-        # 从输入栏按钮弹出(Qt.Popup + 屏幕钳制,不会冲出窗口),点选即生效并保存。
-        self.preferences_popover = InputPreferencesPopover(self)
-        self.preferences_popover.add_option(
-            "response_style", "普通用户语言", "plain", "重点说明结果、影响和下一步。")
-        self.preferences_popover.add_option(
-            "response_style", "技术详情", "technical", "附带日志证据、版本、路径和处理细节。")
-        self.preferences_popover.add_option(
-            "confirmation_mode", "每项都确认", "per_action", "每次操作前都由你确认。")
-        self.preferences_popover.add_option(
-            "confirmation_mode", "备份后连续处理", "backup_continue",
-            "先备份再连续处理；恢复旧状态、换实例或改变世界时仍会询问。")
-        self.preferences_popover.add_option(
-            "permission", "只读", "readonly", "AI 只能查看,不能改任何文件。")
-        self.preferences_popover.add_option(
-            "permission", "日常可写", "launcher_write", "安装 Mod、改游戏和启动器设置(推荐)。")
-        self.preferences_popover.add_option(
-            "permission", "工作区可写", "workspace_write", "还允许生成插件、修改启动器源码;仅在让 AI 改 AMCL 本身时开启。")
-        self.preferences_popover.set_on_select(self._on_preference_selected)
-        self.input.preferencesClicked.connect(self._show_input_preferences)
-
-        # 模型 + 思考程度入口(发送键左边,参考 Codex):选模型 + 调思考/模拟悟程度
-        self.model_effort_popover = ModelEffortPopover(self)
-        self.model_effort_popover.modelChanged.connect(self._on_input_model_changed)
-        self.model_effort_popover.effortChanged.connect(self._on_input_effort_changed)
-        self.model_effort_popover.strategyChanged.connect(self._set_strategy)
-        self.input.modelEffortClicked.connect(self._show_model_effort)
-
-        audit_row = QHBoxLayout()
-        audit_row.addStretch()
-        audit_row.addWidget(action_log_btn)
-        audit_row.addWidget(undo_btn)
-
-        row = QVBoxLayout()
-        row.setSpacing(4)
-        row.addWidget(self.input, 1)
-        stop_run = QPushButton(t('停止任务'))
-        stop_run.setToolTip(t('在当前请求或工具结束后停止，不会强杀正在写文件的操作'))
-        stop_run.clicked.connect(self._stop_agent_run)
-        run_records = QPushButton(t('任务记录'))
-        run_records.setToolTip(t('打开整轮 AI 任务日志：模型回复、工具调用、结果与结束原因。'))
-        run_records.setToolTip(t('打开本机逐轮记录；包含终止原因，模型结束不等于测试通过'))
-        run_records.clicked.connect(self._open_run_records)
-        task_row = QHBoxLayout()
-        task_row.setContentsMargins(0, 0, 0, 0)
-        task_row.setSpacing(4)
-        task_row.addStretch()
-        self.quote_button = QPushButton(t('引用选中内容'))
-        self.quote_button.setToolTip(t('选中上方对话的一段文字，添加注释后放入输入框'))
-        self.quote_button.clicked.connect(self._quote_selected_conversation)
-        self.quote_button.hide()
-        task_row.addWidget(self.quote_button)
-        task_row.addWidget(stop_run)
-        task_row.addWidget(run_records)
-        row.addLayout(task_row)
-        # 局部紧凑样式，不受主窗口大按钮的最小宽度和内边距影响。
-        for button in (skills_btn, undo_btn, action_log_btn,
-                       self.quote_button, stop_run, run_records):
-            button.setStyleSheet(
-                f"QPushButton {{ background: transparent; color: {muted_color()};"
-                f" border: 1px solid {current_color('btn_border')}; border-radius: 5px;"
-                " padding: 1px 4px; min-width: 0px; min-height: 0px; font-size: 12px; }"
-                f"QPushButton:hover {{ border-color: {accent_color()}; }}")
-            button.setFixedHeight(24)
-        self.local_status_label.setWordWrap(True)
-
-        # 图片行:输入框上方 —— 左侧待发图片缩略图(上下文环已移到发送按钮外圈)
-        self.pending_images = []     # [{"path": ...}] 待发送的图片
-        self._thumb_widgets = []     # 与 pending_images 一一对应的缩略图 widget
-        self.thumb_row = QHBoxLayout()
-        self.thumb_row.setContentsMargins(0, 0, 0, 0)
-        self.thumb_row.setSpacing(6)
-        img_row_widget = QWidget()
-        irl = QHBoxLayout(img_row_widget)
-        irl.setContentsMargins(2, 2, 2, 0)
-        irl.addLayout(self.thumb_row)
-        irl.addStretch()
-        self.img_row_widget = img_row_widget
-        self.ask_user_panel = AskUserPanel()
-        self.ask_user_panel.submitted.connect(self._finish_user_ask)
-        self.ask_user_panel.canceled.connect(self._cancel_user_ask)
-        self._pending_user_ask = None
-
-        container = BackgroundWidget()   # 壁纸模式下 AI dock 内容区也画同张壁纸+遮罩(不割裂)
-        layout = QVBoxLayout(container)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-        # ---- 用标签页:0=聊天(原内容) 1=聊天记录·归档 ----
-        self.tabs = QTabWidget()
-        set_style(self.tabs, tab_style)   # 透明标签条/面板,壁纸透出
-        # Tab0: 聊天(历史+权限+图片+输入)
-        chat_tab = QWidget()
-        self._chat_tab = chat_tab
-        self._focus_mode = False
-        chat_lay = QVBoxLayout(chat_tab)
-        chat_lay.setContentsMargins(8, 4, 8, 4)
-        chat_lay.setSpacing(6)
-        self.focus_target_label = QLabel()
-        self.focus_target_label.setWordWrap(True)
-        set_style(self.focus_target_label, lambda:
-                  f'color: {muted_color()}; font-size: 12px; padding: 3px 5px;')
-        self.focus_target_label.hide()
-        chat_lay.addWidget(self.focus_target_label)
-        chat_lay.addLayout(top_row)            # 顶部:技能管理入口
-        self.focus_welcome = QWidget()
-        welcome_lay = QVBoxLayout(self.focus_welcome)
-        welcome_lay.addStretch()
-        welcome_title = QLabel(t('你想让我们在 AMCL 中构建什么？'))
-        welcome_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        welcome_title.setWordWrap(True)
-        set_style(welcome_title, lambda:
-                  f'color: {text_color()}; font-size: 25px; font-weight: bold;')
-        welcome_lay.addWidget(welcome_title)
-        welcome_hint = QLabel(t('可以从安装 Mod、整理实例或分析崩溃开始。'))
-        welcome_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        welcome_hint.setWordWrap(True)
-        set_style(welcome_hint, lambda: f'color: {muted_color()}; font-size: 13px;')
-        welcome_lay.addWidget(welcome_hint)
-        welcome_lay.addStretch()
-        self.focus_welcome.hide()
-        chat_lay.addWidget(self.focus_welcome, 1)
-        chat_lay.addWidget(self.history, 1)    # 历史区上下弹性伸缩
-        chat_lay.addLayout(audit_row)
+    controller.tabs = history.rootObject()
+    controller._focus_mode = False
+    if floating_host:
         from launcher_app.ai.ai_context_pins import ContextPins
-        self.context_pins = ContextPins(self)
-        chat_lay.addWidget(self.context_pins)
-        chat_lay.addWidget(self.img_row_widget)  # 图片缩略图 + 上下文环
-        chat_lay.addWidget(self.ask_user_panel)
-        chat_lay.addLayout(row)                 # 输入行
-        self.tabs.addTab(chat_tab, t('💬 聊天'))
-        # Tab1: 聊天记录·归档
-        self.tabs.addTab(self._build_archive_tab(), t('🗂 记录/归档'))
-        self.tabs.currentChanged.connect(self._on_tab_changed)
-        self.tabs.tabBar().hide()
-        layout.addWidget(self.tabs, 1)
-        self.setWidget(container)
-        self._container = container
-        self._dock_header = _DockHeader(self, self.tabs)
-        self.setTitleBarWidget(self._dock_header)
-        self.topLevelChanged.connect(self._on_floating_changed)
-        self.setMinimumWidth(320)
-        self.setObjectName("AIChatDock")
-        self._left_resize_grips = (
-            _FloatingDockResizeGrip(self, Qt.Edge.LeftEdge | Qt.Edge.TopEdge,
-                                    Qt.CursorShape.SizeFDiagCursor),
-            _FloatingDockResizeGrip(self, Qt.Edge.LeftEdge,
-                                    Qt.CursorShape.SizeHorCursor),
-            _FloatingDockResizeGrip(self, Qt.Edge.LeftEdge | Qt.Edge.BottomEdge,
-                                    Qt.CursorShape.SizeBDiagCursor),
-        )
-        self._other_resize_grips = (
-            _FloatingDockResizeGrip(self, Qt.Edge.RightEdge | Qt.Edge.TopEdge,
-                                    Qt.CursorShape.SizeBDiagCursor),
-            _FloatingDockResizeGrip(self, Qt.Edge.RightEdge,
-                                    Qt.CursorShape.SizeHorCursor),
-            _FloatingDockResizeGrip(self, Qt.Edge.RightEdge | Qt.Edge.BottomEdge,
-                                    Qt.CursorShape.SizeFDiagCursor),
-            _FloatingDockResizeGrip(self, Qt.Edge.BottomEdge,
-                                    Qt.CursorShape.SizeVerCursor),
-        )
+        controller.context_pins = ContextPins(controller, history)
+    else:
+        try:
+            from launcher_app.ai.ai_context_pins import SceneContextPins
+            controller.context_pins = SceneContextPins(controller, controller.main, controller.main)
+        except Exception:
+            controller.context_pins = _ScenePins()
+    controller._skin_editor = None
+    controller.archive_form = controller.tabs.findChild(QObject, "archive")
+    controller.archive_form.saveRequested.connect(controller._archive_current)
+    controller.archive_form.restoreRequested.connect(controller._restore_selected)
+    controller.archive_form.deleteRequested.connect(controller._delete_selected)
+    from launcher_app.extensions.skill_manager import SkillPanelController
+    controller.skills_form = controller.tabs.findChild(QObject, "skillsMcp")
+    controller.skill_panel = SkillPanelController(host.skill_mgr, controller.skills_form, controller)
+    controller.skill_panel.changed.connect(controller._sync_skill_manager)
+    controller.skills_form.dismiss.connect(lambda: controller.tabs.setCurrentIndex(0))
+    from launcher_app.ai.quick_settings import ConnectionForm
+    controller.connection_form = controller.tabs.findChild(QObject, "aiConnection")
+    controller.connection_controller = ConnectionForm(controller, controller.settings, controller.connection_form)
+    controller.connection_controller.changed.connect(controller._save_connection_settings)
+    controller.connection_form.dismiss.connect(lambda: controller.tabs.setCurrentIndex(0))
+    controller.screenshot_form = controller.tabs.findChild(QObject, "recentScreenshots")
+    controller.screenshot_picker = ScreenshotPicker(controller.screenshot_form, controller)
+    controller.screenshot_picker.picked.connect(controller._add_recent_screenshots)
+    controller.screenshot_picker.dismissed.connect(controller._close_recent_screenshots)
+    controller.tabs.currentChanged.connect(controller._on_tab_changed)
 
-        self._tool_id = 0              # 工具调用编号
-        self._entries = []             # 展示流(ChatEntry);渲染交给 chat_view
-        self._tool_expand_levels = {}  # 工具折叠级别:0摘要 / 1参数+结果摘要 / 2完整结果
-        self._expanded_ai = set()      # 已展开的长 AI 回答(按 _entries 中的索引)
-        self._chat_messages = []       # 真正的对话历史(喂给 LLM 的消息,不含 system)
-        self._session_instance_id = ''  # 会话首次提问时的目标实例，供左侧归档分组
-        self._session_dirty = False
-        self._local_engine = None      # 本地推理引擎(懒加载单例,见 _get_local_engine)
-        self._local_downloading = False   # 本地模型下载中标志
-        self._local_preloading = False    # 本地模型预热中标志(§8.2 冷启动预加载)
-        self._local_dlg = None            # 下载进度弹窗
-        # ---- 性能策略(§5)状态:量化提示 / 主动避让 / 用完即卸 / 温控意识 ----
-        self._inferring = False           # 本地推理进行中(CPU 采样/闲置卸载据此判断)
-        self._game_running = False        # 是否有游戏进程在跑(主动避让:降推理优先级/暂停)
-        self._game_proc = None            # 运行中的游戏进程(用于判断存活)
-        self._cpu_sample = {}             # 量化提示:CPU 采样状态 {cpu, t}
-        self._idle_timer = None           # 用完即卸:闲置卸载 QTimer
-        self._hot_warned_at = 0.0         # 温控意识:上次高温提醒时间(避免刷屏)
-        self._infer_monitor_stop = threading.Event()   # CPU 采样监控线程停止标志
-        self._append_system("AI 助手就绪。选中实例后提问,我会带上实例上下文;"
-                            "我还能调用工具(列实例/搜 Mod/读日志等),写操作需要\"工作区可写\"权限。")
-        self.update_vision_ui()        # 按模型是否支持多模态显示/隐藏图片按钮
-        self.update_local_status()     # 本地模型状态(未下载/已就绪)
-        # §8.2 冷启动预加载:若默认就是内置本地模型,开机空闲期就预热 server
-        QTimer.singleShot(2000, self.maybe_preload_local)
-        # §5 性能策略:CPU 采样监控线程(量化提示);daemon,不阻塞退出。见 shutdown() 置停。
-        threading.Thread(target=self._infer_monitor_loop, daemon=True).start()
+    controller._tool_id = 0              # 工具调用编号
+    controller._entries = []             # 展示流(ChatEntry);渲染交给 chat_view
+    controller._tool_expand_levels = {}  # 工具折叠级别:0摘要 / 1参数+结果摘要 / 2完整结果
+    controller._expanded_ai = set()      # 已展开的长 AI 回答(按 _entries 中的索引)
+    controller._chat_messages = []       # 真正的对话历史(喂给 LLM 的消息,不含 system)
+    controller._session_instance_id = ''  # 会话首次提问时的目标实例，供左侧归档分组
+    controller._session_dirty = False
+    controller._local_engine = None      # 本地推理引擎(懒加载单例,见 _get_local_engine)
+    controller._local_downloading = False   # 本地模型下载中标志
+    controller._local_preloading = False    # 本地模型预热中标志(§8.2 冷启动预加载)
+    controller._local_dlg = None            # 下载进度弹窗
+    # ---- 性能策略(§5)状态:量化提示 / 主动避让 / 用完即卸 / 温控意识 ----
+    controller._inferring = False           # 本地推理进行中(CPU 采样/闲置卸载据此判断)
+    controller._game_running = False        # 是否有游戏进程在跑(主动避让:降推理优先级/暂停)
+    controller._game_proc = None            # 运行中的游戏进程(用于判断存活)
+    controller._cpu_sample = {}             # 量化提示:CPU 采样状态 {cpu, t}
+    controller._idle_timer = None           # 用完即卸:闲置卸载 QTimer
+    controller._hot_warned_at = 0.0         # 温控意识:上次高温提醒时间(避免刷屏)
+    controller._infer_monitor_stop = threading.Event()   # CPU 采样监控线程停止标志
+    controller._append_system("AI 助手就绪。选中实例后提问,我会带上实例上下文;"
+                        "我还能调用工具(列实例/搜 Mod/读日志等),写操作需要\"工作区可写\"权限。")
+    controller.update_vision_ui()        # 按模型是否支持多模态显示/隐藏图片按钮
+    controller.update_local_status()     # 本地模型状态(未下载/已就绪)
+    # §8.2 冷启动预加载:若默认就是内置本地模型,开机空闲期就预热 server
+    QTimer.singleShot(2000, controller.maybe_preload_local)
+    # §5 性能策略:CPU 采样监控线程(量化提示);daemon,不阻塞退出。见 shutdown() 置停。
+    threading.Thread(target=controller._infer_monitor_loop, daemon=True).start()
+
+
+class AIChatController:
+    """Plain-Python mixin holding AI chat logic and host/floating behavior."""
+
+    def isFloating(self):
+        return self._floating
+
+    def setFloating(self, floating):
+        floating = bool(floating)
+        if floating == self._floating:
+            return
+        visible = self.isVisible()
+        geometry = self.geometry()
+        global_pos = self.mapToGlobal(self.rect().topLeft())
+        if floating:
+            self._docked_width = max(self.minimumWidth(), self.width())
+        self._floating = floating
+        if floating:
+            flags = Qt.WindowType.Tool
+            if not self._is_wayland():
+                flags |= Qt.WindowType.FramelessWindowHint
+            self.setParent(self.main, flags)
+            self.move(global_pos)
+            self.resize(geometry.size())
+        else:
+            self.setParent(self.main, Qt.WindowType.Widget)
+            splitter = getattr(self.main, '_assistant_splitter', None)
+            if splitter is not None and splitter.indexOf(self) < 0:
+                splitter.addWidget(self)
+        self.setVisible(visible)
+        if not floating:
+            self.set_docked_width(self._docked_width)
+        self.topLevelChanged.emit(floating)
+
+    def features(self):
+        value = self._features
+        return getattr(value, "value", value)
+
+    def setFeatures(self, features):
+        self._features = int(getattr(features, "value", features))
+
+    def setAllowedAreas(self, areas):
+        self._allowed_areas = areas
+
+    def set_docked_width(self, width):
+        self._docked_width = max(self.minimumWidth(), int(width))
+        if self._floating:
+            return
+        splitter = getattr(self.main, '_assistant_splitter', None)
+        if splitter is not None and splitter.indexOf(self) >= 0:
+            sizes = splitter.sizes()
+            total = max(sum(sizes), self._docked_width + 400)
+            splitter.setSizes([max(0, total - self._docked_width), self._docked_width])
+        else:
+            self.resize(self._docked_width, self.height())
+
+    def setWidget(self, widget):
+        if self._widget is widget:
+            return
+        if self._widget is not None:
+            self.body_layout.removeWidget(self._widget)
+        self._widget = widget
+        if widget is not None:
+            self.body_layout.addWidget(widget, 1)
+
+    def widget(self):
+        return self._widget
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.visibilityChanged.emit(True)
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self.visibilityChanged.emit(False)
+
+    def open_task_status(self):
+        self.task_center.restore_pages()
+        self.tabs.setCurrentIndex(2)
+
+    def attach_task_center(self, center):
+        self.task_center = center
+        self._dock_header.tasks_button.clicked.connect(self.open_task_status)
+        self._dock_header.tasks_button.setVisible(True)
 
     def _on_floating_changed(self, floating):
+        if floating:
+            self.clearMask()  # A docked viewport can be smaller than its floating window.
+            # Also cover Probe/legacy hosts constructed without AIChatDock.__init__.
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        surface = getattr(self, "_container", None)
+        if surface is not None and floating:
+            # One Quick scene now owns the chat, tabs and resize handles. There
+            # are no sibling native surfaces requiring WA_AlwaysStackOnTop;
+            # toggling it across reparenting can lose the OpenGL frame.
+            QTimer.singleShot(0, surface, surface.update)
         if self._dock_header is not None:
             self._dock_header.update_floating_state(floating)
             self._dock_header._system_move_active = False
             self._dock_header._drag_offset = None
-        # On Wayland, switch the floating dock to native window decorations
-        # after the initial undocking drag ends. A custom QDockWidget title bar
-        # suppresses those decorations, and a second drag may be accepted by
-        # startSystemMove without actually moving the independent window.
+        # Wayland keeps system decorations; Windows/X11 use the custom header.
         wayland = self._is_wayland()
-        movable = QDockWidget.DockWidgetFeature.DockWidgetMovable
-        features = self.features()
+        movable = 2
+        raw_features = self.features()
+        features = getattr(raw_features, "value", raw_features)
         wanted = features & ~movable if floating and not wayland else features | movable
         if wanted != features:
-            self.setFeatures(wanted)
+            self.setFeatures(type(raw_features)(wanted) if hasattr(raw_features, "value") else wanted)
         if wayland:
-            QTimer.singleShot(0, self._sync_wayland_titlebar)
-        self._position_left_resize_grips()
-        # Qt may finish changing QDockWidget's native window after this signal.
-        QTimer.singleShot(0, self._position_left_resize_grips)
-        # Linux window managers can publish the floating window's global
-        # position one event-loop turn after topLevelChanged.
+            QTimer.singleShot(0, self, self._sync_wayland_titlebar)
+        self._sync_resize_frame()
+        QTimer.singleShot(0, self, self._sync_resize_frame)
+        # Linux window managers can publish the floating position one turn later.
         sync_wallpaper = getattr(self, "_sync_wallpaper_view", None)
         if sync_wallpaper is not None:
-            QTimer.singleShot(0, sync_wallpaper)
+            QTimer.singleShot(0, self, sync_wallpaper)
 
     @staticmethod
     def _is_wayland():
-        return QApplication.platformName().startswith("wayland")
+        return QGuiApplication.platformName().startswith("wayland")
 
     def _sync_wayland_titlebar(self):
-        if not self._is_wayland():
-            return
         header = getattr(self, "_dock_header", None)
-        container = getattr(self, "_container", None)
-        layout = container.layout() if container is not None else None
-        if header is None or layout is None:
-            return
-        if self.isFloating():
-            if QApplication.mouseButtons() & Qt.MouseButton.LeftButton:
-                QTimer.singleShot(50, self._sync_wayland_titlebar)
-                return
-            if self.titleBarWidget() is header:
-                self.setTitleBarWidget(None)
-                layout.insertWidget(0, header)
-                header.setToolTip(t('拖动上方系统标题栏可移动 AI 浮窗'))
-        elif self.titleBarWidget() is not header:
-            layout.removeWidget(header)
-            header.setToolTip("")
-            self.setTitleBarWidget(header)
+        if self._is_wayland() and header is not None:
+            header.setToolTip(t('拖动上方系统标题栏可移动 AI 浮窗')
+                              if self.isFloating() else "")
 
-    def _position_left_resize_grips(self):
-        grips = getattr(self, '_left_resize_grips', ())
-        others = getattr(self, '_other_resize_grips', ())
-        if not grips and not others:
-            return
-        for grip in (*grips, *others):
-            grip.setVisible(self.isFloating())
-        if not self.isFloating():
-            return
-        # Keep the hit targets flush to the *outer* edge. Top-left is shallow
-        # so the first tab still works; the vertical strip is broad enough to
-        # grab on a touchpad without covering the conversation controls.
-        width, corner = 16, 24
-        height = max(0, self.height())
-        grips[0].setGeometry(0, 0, corner, 8)
-        grips[1].setGeometry(0, 30, width, max(0, height - corner - 30))
-        grips[2].setGeometry(0, max(0, height - corner), corner, corner)
-        if others:
-            right = max(0, self.width() - width)
-            others[0].setGeometry(max(0, self.width() - corner), 0, corner, 8)
-            others[1].setGeometry(right, 30, width, max(0, height - corner - 30))
-            others[2].setGeometry(max(0, self.width() - corner),
-                                  max(0, height - corner), corner, corner)
-            others[3].setGeometry(corner, max(0, height - width),
-                                  max(0, self.width() - 2 * corner), width)
-        for grip in (*grips, *others):
-            grip.raise_()
+    def _sync_resize_frame(self):
+        frame = getattr(self, "_resize_frame", None)
+        if frame is not None:
+            frame.sync()
 
     def _sync_wallpaper_view(self):
         """按与本窗口中央区的相对位置,更新本 dock 显示的壁纸片段(共享模式)。
@@ -715,13 +426,12 @@ class AIChatDock(QDockWidget):
         main = self.main
         scaled = getattr(main, "_wallpaper_scaled", None)
         c = getattr(self, "_container", None)
-        header = getattr(self, "_dock_header", None)
         if c is None:
+            return
+        if not hasattr(c, "mapToGlobal"):
             return
         if scaled is None:
             c.clear()
-            if header is not None:
-                header.clear()
             return
         ox = getattr(main, "_wallpaper_ox", 0)
         oy = getattr(main, "_wallpaper_oy", 0)
@@ -729,72 +439,69 @@ class AIChatDock(QDockWidget):
         central = (getattr(main, 'ai_focus_sidebar', None)
                    if getattr(main, '_ai_focus_mode', False)
                    else getattr(main, '_background', None))
+        if central is not None and not hasattr(central, "mapToGlobal"):
+            central = getattr(main, "_background", None)
         if central is None:
             return
         dg = c.mapToGlobal(c.rect().topLeft())
         cg = central.mapToGlobal(central.rect().topLeft())
         dx = dg.x() - cg.x()
         dy = dg.y() - cg.y()
-        floating = self.isFloating()
-        c.set_shared_view(scaled, ox + dx, oy + dy, mask, wrap=floating)
-        if header is not None:
-            hg = header.mapToGlobal(header.rect().topLeft())
-            header.set_shared_view(scaled, ox + hg.x() - cg.x(),
-                                   oy + hg.y() - cg.y(), mask, wrap=floating)
+        # One frame now covers both the 58px tab bar and the conversation.
+        c.set_shared_view(scaled, ox + dx, oy + dy, mask)
 
     def moveEvent(self, e):
         super().moveEvent(e)
         self._sync_wallpaper_view()
         if self.isFloating():
-            QTimer.singleShot(0, self._sync_wallpaper_view)
+            QTimer.singleShot(0, self, self._sync_wallpaper_view)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        self._position_left_resize_grips()
-        self._update_focus_margins()
+        header = getattr(self, "_dock_header", None)
+        if getattr(header, "snap", None) is not None:
+            header.snap.resized_by_user()
+        self._sync_resize_frame()
         self._sync_wallpaper_view()
 
     def set_focus_mode(self, enabled: bool):
         """Center the live conversation when the dock fills the main window."""
         self._focus_mode = bool(enabled)
+        self.history.form.setProperty("focusMode", self._focus_mode)
         if self._focus_mode:
             self._focus_show_history = False
-        self.focus_target_label.setVisible(self._focus_mode)
-        self.quote_button.setVisible(self._focus_mode)
+        self.top_form.setProperty("focusMode", self._focus_mode)
         if self._focus_mode:
             self.context_pins.cancel()
-        self.context_pins.setVisible(not self._focus_mode)
+        self.context_pins.setVisible(not self._focus_mode and self.tabs.currentIndex() == 0)
         self._update_focus_empty_state()
-        self._update_focus_margins()
+        self.tabs.setProperty("focusedLayout", self._focus_mode)
+        if self._scene_nav is not None:
+            # AI mode owns the window arrangement; do not let a header drag
+            # pull the conversation out while the focus workspace is active.
+            self._scene_nav.setProperty("focusMode", self._focus_mode)
+            self._scene_nav.setProperty("dockDragEnabled", not self._focus_mode)
 
     def update_focus_target(self, inst):
         name = (inst or {}).get('name') or (inst or {}).get('id')
-        self.focus_target_label.setText(
+        self.top_form.setProperty("targetText",
             t('当前目标实例：{v0}  ·  {v1} {v2}').format(v0=(name), v1=((inst or {}).get("base", "")), v2=((inst or {}).get("loader", ""))) if name else
             t('当前目标实例：未选择  ·  发送安装或修复任务前请选择实例'))
 
     def _update_focus_empty_state(self):
-        if not hasattr(self, 'focus_welcome'):
+        if not hasattr(self, 'history'):
             return
         has_user_message = any(entry.kind in ('user', 'amcl') for entry in self._entries)
         empty = (self._focus_mode and not has_user_message
                  and not getattr(self, '_focus_show_history', False))
-        self.focus_welcome.setVisible(empty)
-        self.history.setVisible(not empty)
-
-    def _show_history_menu(self, pos):
-        menu = self.history.createStandardContextMenu()
-        if self._focus_mode and self.history.textCursor().hasSelection():
-            menu.addSeparator()
-            menu.addAction(t('引用并添加注释…'), self._quote_selected_conversation)
-        menu.exec(self.history.mapToGlobal(pos))
+        self.history.form.setProperty("showWelcome", empty)
 
     def _quote_selected_conversation(self):
-        selected = self.history.textCursor().selectedText().replace('\u2029', '\n').strip()
+        selected = self.history.form.property("selection").replace('\u2029', '\n').strip()
         if not selected:
-            QMessageBox.information(self, t('引用对话'), t('先在对话中选中想引用的文字。'))
+            inline_notice(self, t('引用对话'), t('先在对话中选中想引用的文字。'))
             return
-        annotation, accepted = QInputDialog.getMultiLineText(
+        annotation, accepted = assistant_text_dialog(
             self, t('引用对话'), t('给这段会话添加注释：'))
         if not accepted:
             return
@@ -808,21 +515,20 @@ class AIChatDock(QDockWidget):
         self.input.setText((current + '\n\n' if current else '') + addition + '\n')
         self.input.setFocus()
 
-    def _update_focus_margins(self):
-        chat = getattr(self, '_chat_tab', None)
-        if chat is None:
-            return
-        side = max(12, (self.width() - 980) // 2) if self._focus_mode else 8
-        chat.layout().setContentsMargins(side, 10 if self._focus_mode else 4,
-                                         side, 14 if self._focus_mode else 4)
+    def _model_vision_support(self):
+        """Explicit per-model modalities first, then the legacy name heuristic."""
+        modalities = model_input_modalities(self.settings)
+        if modalities is not None:
+            return "image" in modalities
+        return model_supports_vision(self.settings.get("ai_provider"),
+                                     self.settings.get("ai_model"))
 
     def update_vision_ui(self):
         """按所选模型是否支持看图(多模态)显示/隐藏图片相关按钮。
 
         优先依据模型名判定(见 model_supports_vision);无法判定的本地/自定义模型
         才回退到用户手动的 ai_multimodal 开关。设置对话框保存后也会调用。"""
-        vis = model_supports_vision(self.settings.get("ai_provider"),
-                                    self.settings.get("ai_model"))
+        vis = self._model_vision_support()
         if vis is None:
             on = bool(self.settings.get("ai_multimodal", False))
         else:
@@ -855,6 +561,7 @@ class AIChatDock(QDockWidget):
             save_settings(self.settings)
         except Exception:
             pass
+        self._refresh_model_effort()
         self._append_system(f"AI 策略已切换为:{STRATEGY_LABELS.get(key, key)}(立即生效)")
 
     def _open_ai_settings(self):
@@ -870,23 +577,32 @@ class AIChatDock(QDockWidget):
         return
 
     def _vision_on(self) -> bool:
-        return bool(self.settings.get("ai_multimodal", False))
+        vis = self._model_vision_support()
+        return bool(self.settings.get("ai_multimodal", False)) if vis is None else vis
 
     # ---- 「偏好」气泡面板:回答方式 / 操作确认 / 文件权限 ----
     def _sync_preference_popover(self):
         """把当前设置值回填到偏好面板的选中卡片(打开前/外部改设置后同步)。"""
-        self.preferences_popover.set_current(
-            "response_style", self.settings.get("ai_response_style", "plain"))
-        self.preferences_popover.set_current(
-            "confirmation_mode", self.settings.get("ai_confirmation_mode", "per_action"))
-        self.preferences_popover.set_current(
-            "permission", self.settings.get("ai_permission", "launcher_write"))
+        self._preference_sections = [
+            dict(key=key, label=t(label), current=self.settings.get("ai_" + key, default),
+                 items=self._preference_items[key])
+            for key, label, default in (("response_style", "回答方式", "plain"),
+                                        ("confirmation_mode", "操作确认", "per_action"),
+                                        ("permission", "文件权限", "launcher_write"))]
 
     def _show_input_preferences(self):
-        btn = self.input.preferences_btn
         self._sync_preference_popover()
-        anchor = btn.mapToGlobal(btn.rect().bottomLeft())
-        self.preferences_popover.pop_at(anchor)
+        self.input.form.showChoices(self._preference_sections, "", False)
+
+    def _choose_input_option(self, group, key):
+        if group in self._preference_items:
+            self._on_preference_selected(group, key)
+            self._show_input_preferences()
+        else:
+            handlers = {"strategy": self._set_strategy, "model": self._on_input_model_changed,
+                        "effort": self._on_input_effort_changed}
+            handlers[group](key)
+            self._show_model_effort()
 
     # ---- 模型 + 思考程度入口(发送键左边) ----
     def _available_models(self) -> list:
@@ -918,18 +634,71 @@ class AIChatDock(QDockWidget):
         return f"cloud:{prov}:{self.settings.get('ai_cloud_model') or ''}"
 
     def _show_model_effort(self):
-        btn = self.input.model_btn
-        is_builtin = self._local_enabled()
-        self.model_effort_popover.set_models(self._available_models(), self._current_model_id())
-        self.model_effort_popover.set_effort(
-            self.settings.get("ai_reasoning_effort", "medium"), is_builtin=is_builtin)
-        self.model_effort_popover.set_strategies(
-            [(k, STRATEGY_LABELS.get(k, k)) for k in STRATEGY_CYCLE],
-            self._current_strategy())
-        anchor = btn.mapToGlobal(btn.rect().bottomLeft())
-        self.model_effort_popover.pop_at(anchor)
+        self._refresh_model_effort()
+        sections = [
+            dict(key="model", label=t("模型"), current=self._current_model_id(),
+                 items=[dict(key=k, label=v) for k, v in self._available_models()]),
+            self._effort_section,
+            dict(key="strategy", label=t("AI 策略"), current=self._current_strategy(),
+                 items=[dict(key=k, label=STRATEGY_LABELS[k]) for k in STRATEGY_CYCLE]),
+        ]
+        self.input.form.showChoices(sections, t("配置思考档位") if self._custom_effort else "", True)
+
+    def _refresh_model_effort(self):
+        from launcher_app.ai import reasoning
+        from launcher_app.ai.assistant_ui import EFFORT_LABELS
+        builtin = self._local_enabled()
+        if builtin:
+            from launcher_app.ai.local_ai import stage_for_effort
+            levels = ("none", "medium", "high")
+            current = levels[stage_for_effort(self.settings.get("ai_reasoning_effort", "medium")) - 1]
+            self._custom_effort = False
+        else:
+            settings = self._cloud_settings()
+            kind, available = reasoning.capability(settings)
+            levels, current = ("auto", *available), reasoning.selected(settings)
+            self._custom_effort = kind == "custom"
+        names = dict(EFFORT_LABELS, auto=t("默认"), on=t("开启"))
+        self._effort_section = dict(key="effort", label=t("模拟悟程度") if builtin else t("思考程度"),
+                                    current=current, items=[dict(key=k, label=f"{t(names[k])}（{k}）" if k in names else k)
+                                                            for k in levels])
+
+    def _save_model_option(self, field, value):
+        from settings import update_settings
+        from launcher_app.ai.reasoning import model_key
+        key = model_key(self._cloud_settings())
+        def update(target):
+            target.setdefault(field, {})[key] = value
+        update_settings(update)
+        update(self.settings)
+        update(self.main.settings)
+        center = getattr(self.main, "settings_center", None)
+        if center is not None:
+            update(center.settings)
+
+    def _configure_effort_levels(self):
+        from launcher_app.ai.reasoning import capability, valid_level
+        kind, levels = capability(self._cloud_settings())
+        if kind != "custom":
+            return
+        self.input.form.closeChoices()
+        value, ok = assistant_text_dialog(self, t("思考程度"),
+            t("填写接口支持的 reasoning_effort 值，以逗号分隔。留空使用接口默认值。"), initial=", ".join(levels))
+        if ok:
+            levels = value.lower().replace("，", ",").split(",")
+            levels = list(dict.fromkeys(token.strip() for token in levels if token.strip()))
+            if all(valid_level(token) for token in levels):
+                self._save_model_option("ai_custom_effort_levels", levels)
+            else:
+                inline_notice(self, t("思考程度"), "a–z, 0–9, _, -  (1–32)", kind="warning")
+        self._show_model_effort()
 
     def _on_input_effort_changed(self, effort: str):
+        if not self._local_enabled():
+            from launcher_app.ai.reasoning import capability
+            if effort in ("auto", *capability(self._cloud_settings())[1]):
+                self._save_model_option("ai_model_efforts", effort)
+            return
         from settings import update_settings
         if effort not in {"none", "minimal", "low", "medium", "high", "xhigh"}:
             return
@@ -960,6 +729,7 @@ class AIChatDock(QDockWidget):
                     center.model_cards._settings.update(self.settings)
             save_settings(self.settings)
             self.apply_settings(self.settings)
+            self._refresh_model_effort()
         except Exception:
             pass
 
@@ -979,8 +749,6 @@ class AIChatDock(QDockWidget):
             if value == "workspace_write" and \
                     self.settings.get("ai_permission", "launcher_write") != "workspace_write":
                 if not self._confirm_workspace_write():
-                    self.preferences_popover.set_current(
-                        "permission", self.settings.get("ai_permission", "launcher_write"))
                     return
             elif value not in {"readonly", "launcher_write", "workspace_write"}:
                 return
@@ -1001,7 +769,6 @@ class AIChatDock(QDockWidget):
 
     def _confirm_workspace_write(self) -> bool:
         """给 AI「工作区可写」是提升权限:弹二级确认 + 免责声明,确认后才生效。"""
-        from PySide6.QtWidgets import QMessageBox
         plain = self.settings.get("ai_response_style", "plain") == "plain"
         cap = "允许 AI 修改启动器程序？" if plain else "🛡️ 确认给 AI「工作区可写」权限?"
         disc = (("修游戏、装 Mod 和改游戏设置不需要这个权限。\n\n"
@@ -1009,55 +776,28 @@ class AIChatDock(QDockWidget):
                  "是否允许？") if plain else
                 ("【免责声明】\n一旦开启，AI 就能在启动器程序、设置和游戏目录内创建、修改或删除文件。\n\n"
                  "可能涉及插件、源码和存档；需要稳妥时可切回只读。\n\n确定要开启吗？"))
-        ret = QMessageBox.question(self, cap, disc,
-                                   QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                   QMessageBox.StandardButton.Yes)
-        return ret == QMessageBox.StandardButton.Yes
+        _, approved = assistant_text_dialog(self, cap, disc, editable=False, confirm_only=True)
+        return approved
 
     def _refresh_confirmation_mode(self):
         self._sync_preference_popover()
 
     # ---- 聊天记录·归档 tab ----
-    def _build_archive_tab(self) -> QWidget:
-        import launcher_app.ai.chat_archive as ca
-        w = QWidget()
-        lay = QVBoxLayout(w)
-        lay.setContentsMargins(8, 6, 8, 6)
-        lay.setSpacing(6)
-        tip = QLabel(t('把当前对话存成会话,或从归档快速恢复(恢复后可继续提问,含工具过程)。'))
-        tip.setWordWrap(True); tip.setStyleSheet(f"color: {muted_color()}; font-size:11px;")
-        lay.addWidget(tip)
-        self._archive_list = QListWidget()
-        self._archive_list.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
-        set_style(self._archive_list, list_style)
-        lay.addWidget(self._archive_list, 1)
-        btn_row = QHBoxLayout(); btn_row.setSpacing(6)
-        save_btn = QPushButton(t('💾 存档当前'))
-        save_btn.clicked.connect(self._archive_current)
-        restore_btn = QPushButton(t('↩ 恢复选中'))
-        restore_btn.clicked.connect(self._restore_selected)
-        del_btn = QPushButton(t('删 除'))
-        del_btn.clicked.connect(self._delete_selected)
-        for b in (save_btn, restore_btn, del_btn):
-            b.setStyleSheet(f"QPushButton{{background:{current_color('btn_bg')};color:{text_color()};border:1px solid {current_color('btn_border')};"
-                            f"border-radius:6px;padding:4px 8px;}} QPushButton:hover{{border-color:{accent_color()};}}")
-            btn_row.addWidget(b)
-        lay.addLayout(btn_row)
-        self._refresh_archive_list()
-        return w
-
     def _on_tab_changed(self, idx: int):
-        """切到归档 tab 时刷新列表。"""
+        self.context_pins.setVisible(idx == 0 and not self._focus_mode)
         if idx == 1:
             self._refresh_archive_list()
+        elif idx == 3:
+            self.skill_panel.refresh()
 
     def _refresh_archive_list(self):
         import launcher_app.ai.chat_archive as ca
-        self._archive_list.clear()
-        for s in ca.list_sessions():
-            item = QListWidgetItem(f"{s['title']}\n{s['created_at']}  ·  {s['count']} 条")
-            item.setData(Qt.ItemDataRole.UserRole, s["path"])
-            self._archive_list.addItem(item)
+        self._archive_records = list(ca.list_sessions())
+        self.archive_form.replaceRecords([{
+            "title": str(session.get("title") or ""),
+            "createdAt": str(session.get("created_at") or ""),
+            "count": int(session.get("count") or 0),
+        } for session in self._archive_records])
 
     def _archive_current(self):
         """把当前对话存成一份会话。"""
@@ -1068,7 +808,7 @@ class AIChatDock(QDockWidget):
         import launcher_app.ai.chat_archive as ca
         if not any(entry.kind in ('user', 'amcl') for entry in self._entries):
             if show_feedback:
-                QMessageBox.information(self, t('存档'), t('当前没有会话内容可存档。'))
+                inline_notice(self, t('存档'), t('当前没有会话内容可存档。'))
             return False
         r = ca.save_session(self._chat_messages, self._entries,
                             instance_id=self._session_instance_id)
@@ -1077,16 +817,16 @@ class AIChatDock(QDockWidget):
             self._refresh_archive_list()
             self.archive_changed.emit()
             if show_feedback:
-                QMessageBox.information(self, t('存档'), t('✅ 已存档:「{v0}」').format(v0=(r['title'])))
+                inline_notice(self, t('存档'), t('✅ 已存档:「{v0}」').format(v0=(r['title'])))
             return True
         else:
-            QMessageBox.warning(self, t('存档'), t('❌ 存档失败:{v0}').format(v0=(r.get('error'))))
+            inline_notice(self, t('存档'), t('❌ 存档失败:{v0}').format(v0=(r.get('error'))), kind="warning")
             return False
 
     def new_session(self):
         """Keep the previous exchange in the archive before clearing the chat."""
         if getattr(self, '_agent_running', False):
-            QMessageBox.information(self, t('新会话'), t('请先等待当前 AI 任务结束。'))
+            inline_notice(self, t('新会话'), t('请先等待当前 AI 任务结束。'))
             return False
         if self._session_dirty and any(entry.kind in ('user', 'amcl') for entry in self._entries):
             if not self.save_current_session():
@@ -1105,18 +845,13 @@ class AIChatDock(QDockWidget):
         self.conversation_changed.emit()
         return True
 
-    def _restore_selected(self):
-        """从归档恢复选中会话(替换当前对话历史,可继续提问)。"""
-        import launcher_app.ai.chat_archive as ca
-        cur = self._archive_list.currentItem()
-        if cur is None:
-            return
-        path = cur.data(Qt.ItemDataRole.UserRole)
-        self.load_session_path(path)
+    def _restore_selected(self, index):
+        if 0 <= index < len(self._archive_records):
+            self.load_session_path(self._archive_records[index]["path"])
 
     def load_session_path(self, path):
         if getattr(self, '_agent_running', False):
-            QMessageBox.information(self, t('切换会话'), t('请先等待当前 AI 任务结束。'))
+            inline_notice(self, t('切换会话'), t('请先等待当前 AI 任务结束。'))
             return False
         if self._session_dirty and any(entry.kind in ('user', 'amcl') for entry in self._entries):
             if not self.save_current_session():
@@ -1124,7 +859,7 @@ class AIChatDock(QDockWidget):
         import launcher_app.ai.chat_archive as ca
         s = ca.load_session(path)
         if not s.get("ok"):
-            QMessageBox.warning(self, t('恢复'), t('❌ 读取失败:{v0}').format(v0=(s.get('error'))))
+            inline_notice(self, t('恢复'), t('❌ 读取失败:{v0}').format(v0=(s.get('error'))), kind="warning")
             return False
         instance_id = s.get('instance_id') or ''
         source = self.main.instance_list
@@ -1142,6 +877,9 @@ class AIChatDock(QDockWidget):
         self._entries = coerce_entries(s.get("entries", []))
         self._session_instance_id = instance_id
         self._session_dirty = False
+        self._focus_show_history = False
+        self._tool_expand_levels.clear()
+        self._expanded_ai.clear()
         self._render_all()
         self.tabs.setCurrentIndex(0)          # 切回聊天 tab
         self.input.setFocus()
@@ -1149,14 +887,13 @@ class AIChatDock(QDockWidget):
         self.conversation_changed.emit()
         return True
 
-    def _delete_selected(self):
+    def _delete_selected(self, index):
         import launcher_app.ai.chat_archive as ca
-        cur = self._archive_list.currentItem()
-        if cur is None:
+        if not 0 <= index < len(self._archive_records):
             return
-        path = cur.data(Qt.ItemDataRole.UserRole)
+        path = self._archive_records[index]["path"]
         if ca.delete_session(path):
-            QMessageBox.information(self, t('删除'), t('已删除该归档会话。'))
+            inline_notice(self, t('删除'), t('已删除该归档会话。'))
             self._refresh_archive_list()
             self.archive_changed.emit()
 
@@ -1215,11 +952,11 @@ class AIChatDock(QDockWidget):
         t13 防御:仅主线程调用(worker 走 ring_update 信号);部件销毁中(关闭窗口)迟到调用直接忽略。"""
         try:
             inp = getattr(self, "input", None)
-            if inp is None or getattr(inp, "send_btn", None) is None:
+            if inp is None:
                 return
             used = sum(self._est_message(m) for m in self._chat_messages)
-            limit = int(self.settings.get("context_window", 65536) or 65536)
-            inp.send_btn.set_usage(used, limit)
+            limit = model_context_window(self.settings)
+            inp.set_usage(used, limit)
         except RuntimeError:
             pass   # C++ 对象已销毁(窗口关闭竞态)→ 忽略
         except Exception:
@@ -1237,21 +974,30 @@ class AIChatDock(QDockWidget):
         """📷 按钮:打开文件选择框,可多选图片"""
         if not self._vision_on():
             return   # 模型不支持多模态:按钮已隐藏,这里只是兜底
-        paths_, _f = QFileDialog.getOpenFileNames(
-            self, t('添加图片'), "",
+        from launcher_app.ui.file_picker import pick_files
+        paths_ = pick_files(
+            self.main, t('添加图片'), "",
             t('图片 (*.png *.jpg *.jpeg *.webp *.gif *.bmp);;所有文件 (*)'))
         for p in paths_:
             self._add_image_path(p)
 
     def _pick_recent_screenshots(self):
-        """🖼 最近照片:列出 .minecraft 里的游戏截图,选中的添加进输入"""
+        """🖼 最近照片:在正文栈内列出 .minecraft 里的游戏截图,选中的添加进输入"""
         if not self._vision_on():
             return   # 模型不支持多模态:按钮已隐藏,这里只是兜底
         import paths as _paths
-        dlg = RecentScreenshotsDialog(_paths.GAME_DIR, self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            for p in dlg.picked:
-                self._add_image_path(p)
+        self.screenshot_picker.open(_paths.GAME_DIR)
+        self.tabs.setCurrentIndex(5)
+
+    def _add_recent_screenshots(self, paths):
+        self.tabs.setCurrentIndex(0)
+        for path in paths:
+            self._add_image_path(path)
+        self.input.setFocus()
+
+    def _close_recent_screenshots(self):
+        self.tabs.setCurrentIndex(0)
+        self.input.setFocus()
 
     def _add_image_data(self, img: QImage):
         """从剪贴板粘贴的图片:存成临时 png 再走统一添加流程"""
@@ -1285,31 +1031,8 @@ class AIChatDock(QDockWidget):
 
     def _rebuild_thumb_row(self):
         """重建缩略图列表(每张图 42px 缩略图 + 右上角 × 删除)"""
-        for w in self._thumb_widgets:
-            w.deleteLater()
-        self._thumb_widgets = []
-        for i, item in enumerate(self.pending_images):
-            wrap = QWidget()
-            hl = QHBoxLayout(wrap)
-            hl.setContentsMargins(0, 0, 0, 0)
-            hl.setSpacing(2)
-            thumb = QLabel()
-            pix = QPixmap(item["path"])
-            thumb.setPixmap(pix.scaled(40, 40, Qt.AspectRatioMode.KeepAspectRatio,
-                                       Qt.TransformationMode.SmoothTransformation))
-            thumb.setFixedSize(42, 42)
-            thumb.setStyleSheet(f"border:1px solid {current_color('btn_border')}; border-radius:3px;")
-            thumb.setToolTip(os.path.basename(item["path"]))
-            x = QPushButton("×")
-            x.setFixedSize(16, 16)
-            x.setStyleSheet(f"QPushButton{{background:{danger_color()};color:white;border:none;"
-                            f"border-radius:8px;font-size:10px;font-weight:bold;}}")
-            x.setToolTip(t('移除这张图片'))
-            x.clicked.connect(lambda _c, idx=i: self._remove_image(idx))
-            hl.addWidget(thumb)
-            hl.addWidget(x)
-            self.thumb_row.addWidget(wrap)
-            self._thumb_widgets.append(wrap)
+        self.input.form.setProperty("images", [QUrl.fromLocalFile(item["path"]).toString()
+                                              for item in self.pending_images])
 
     def _remove_image(self, idx: int):
         if 0 <= idx < len(self.pending_images):
@@ -1512,12 +1235,9 @@ class AIChatDock(QDockWidget):
             return
         self._local_downloading = True
         self._on_local_status("本地模型:下载中 0%…")
-        dlg = QProgressDialog("正在下载本地模型(约500MB,镜像优先)…", None, 0, 0, self)
-        dlg.setWindowTitle(t('下载本地模型'))
-        dlg.setWindowModality(Qt.WindowModality.NonModal)
-        dlg.setMinimumDuration(0)
-        dlg.setCancelButton(None)
-        dlg.setAutoClose(False)
+        from launcher_app.ui.quick_progress import ProgressWindow
+        dlg = ProgressWindow(self, t('下载本地模型'), "正在下载本地模型(约500MB,镜像优先)…")
+        dlg.setModality(Qt.WindowModality.NonModal)
         dlg.show()
         self._local_dlg = dlg
 
@@ -1537,10 +1257,9 @@ class AIChatDock(QDockWidget):
     def _on_local_dl_progress(self, done, total):
         """主线程:更新下载进度弹窗 + 状态栏文字(跨线程信号已搬回主线程)。"""
         if self._local_dlg is not None:
-            self._local_dlg.setMaximum(max(total, 1))
-            self._local_dlg.setValue(done)
+            self._local_dlg.set_progress(done, total)
             if total:
-                self._local_dlg.setLabelText(
+                self._local_dlg.set_status(
                     f"下载本地模型…  {done/1024/1024:.0f} / {total/1024/1024:.0f} MB")
         # 同步到主窗口下载日志 + 左下角圆环(点圆环 → 下载详情可见)
         self._on_dl_progress("本地模型", "", done, total)
@@ -1554,6 +1273,7 @@ class AIChatDock(QDockWidget):
         self._local_downloading = False
         if self._local_dlg is not None:
             self._local_dlg.close()
+            self._local_dlg.deleteLater()
             self._local_dlg = None
         self._on_dl_done("本地模型", ("完成" in msg), msg)
         self._append_system(msg)
@@ -1581,27 +1301,26 @@ class AIChatDock(QDockWidget):
 
     def _on_local_status(self, text: str):
         """主线程:更新顶部本地模型状态标签。"""
-        if not hasattr(self, "local_status_label"):
+        if not hasattr(self, "top_form"):
             return
         if not self._local_enabled():
-            self.local_status_label.setVisible(False)
+            self.top_form.setProperty("statusText", "")
             return
-        self.local_status_label.setVisible(True)
-        self.local_status_label.setText(text)
+        self.top_form.setProperty("statusText", text)
         if "中" in text:          # 预热中/下载中/推理中 → 进行中
             color = warning_color()      # 进行中:橙
         elif "已就绪" in text:
             color = success_color()      # 就绪:绿
         else:
             color = muted_color()
-        self.local_status_label.setStyleSheet(f"color: {color}; background: transparent;")
+        self.top_form.setProperty("statusColor", QColor(color))
 
     def update_local_status(self):
         """按当前 provider/下载状态刷新本地模型状态标签(主线程)。"""
         if self._local_enabled():
             self._on_local_status(self._local_status_text())
-        elif hasattr(self, "local_status_label"):
-            self.local_status_label.setVisible(False)
+        elif hasattr(self, "top_form"):
+            self.top_form.setProperty("statusText", "")
 
     # ---- 冷启动预加载(§8.2):本地 provider 且模型已下载时,后台预热 llama-server ----
     def maybe_preload_local(self):
@@ -1785,6 +1504,17 @@ class AIChatDock(QDockWidget):
         self.stop_local_engine()
 
     # ---- 发送(后台线程,带工具调用,过程实时显示) ----
+    def set_skin_editor(self,editor):
+        self._skin_editor=editor
+        self.input.area.setProperty("skinEditor", editor is not None)
+
+    def _apply_skin_drawing(self):
+        if self._skin_editor is not None:
+            self._append_system(self._skin_editor.apply_ai())
+
+    def latest_reply(self):
+        return next((entry.text for entry in reversed(self._entries) if entry.kind == "ai"), "")
+
     def ask(self, text: str):
         """Application-originated task, shown as AMCL without consuming drafts."""
         self.send(amcl_text=text)
@@ -1821,6 +1551,9 @@ class AIChatDock(QDockWidget):
             return
         self._append_user(text + (f"  [📷×{len(images)}]" if images else ""),
                           kind='amcl' if is_amcl else 'user')
+        skin_editor = getattr(self,'_skin_editor',None) if not is_amcl else None
+        if skin_editor is not None:
+            text=skin_editor.chat_prompt(text)
         pin_context = '' if self._focus_mode or is_amcl else self.context_pins.message()
         if pin_context:
             self._append_system("📍 本条消息附带固定对象快照：" +
@@ -1880,7 +1613,7 @@ class AIChatDock(QDockWidget):
                     from launcher_app.ai.task_router import route, match_rule
                     strategy = str(self.settings.get("ai_strategy", "local_first") or "local_first")
                     # 追问降级:上一轮是规则/chat 作答 → 本轮 follow_up=True,强制转模型
-                    follow_up = is_amcl or bool(getattr(self, "_cheap_replied", False)) or bool(pin_context)
+                    follow_up = is_amcl or skin_editor is not None or bool(getattr(self, "_cheap_replied", False)) or bool(pin_context)
                     setattr(self, "_cheap_replied", False)
                     # cloud_first 时把云端可用性告诉 route:未配云端 → 规则/本地兜底(降级链不报错)
                     have_cloud = (self._cloud_available() if strategy == "cloud_first" else True)
@@ -1983,17 +1716,24 @@ class AIChatDock(QDockWidget):
 
         self._agent_cancel = threading.Event()
         self._agent_running = True
+        self.input.form.setProperty("running", True)
         def tracked_worker():
             try:
                 worker()
             finally:
-                self._agent_running = False
+                self.signals.run_finished.emit()
         threading.Thread(target=tracked_worker, daemon=True).start()
+
+    def _on_run_finished(self):
+        self._agent_running = False
+        self.input.form.setProperty("running", False)
 
     def _stop_agent_run(self):
         event = getattr(self, '_agent_cancel', None)
-        if event is not None:
+        if event is not None and not event.is_set():
             event.set()
+            if getattr(self, "_pending_user_ask", None):
+                self._cancel_user_ask()
             dismiss = getattr(self, '_dismiss_action_confirmation', None)
             if dismiss is not None:
                 dismiss(False)
@@ -2019,20 +1759,19 @@ class AIChatDock(QDockWidget):
     def _confirm_if_heavy(self, new_text: str) -> bool:
         """对话已用较多上下文时,发送前弹提示(这可需要不少 token),问是否继续。
         用户取消 → 保留输入框内容,不发送。"""
-        from PySide6.QtWidgets import QMessageBox
-        limit = int(self.settings.get("context_window", 65536) or 65536)
+        limit = model_context_window(self.settings)
         used = sum(self._est_message(m) for m in self._chat_messages)
         used += estimate_tokens(new_text)
         if used <= int(limit * 0.6):
             return True
-        ret = QMessageBox.question(
+        _, approved = assistant_text_dialog(
             self, t('继续对话?'),
-            t('当前对话已用约 {v0:.1f}k tokens(占上下文 {v1}%)。\n继续这一轮会消耗不少 token,确定要继续吗?\n\n(选择"No"可保留输入内容,或开启新对话后重发)').format(v0=(used / 1000), v1=(used * 100 // limit)), QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes)
-        return ret == QMessageBox.StandardButton.Yes
+            t('当前对话已用约 {v0:.1f}k tokens(占上下文 {v1}%)。\n继续这一轮会消耗不少 token,确定要继续吗?\n\n(选择"No"可保留输入内容,或开启新对话后重发)').format(v0=(used / 1000), v1=(used * 100 // limit)), editable=False, confirm_only=True)
+        return approved
 
     def _trim_history(self):
         """上下文超限时丢弃最早的消息(保留最近的,让对话能继续)"""
-        limit = int(self.settings.get("context_window", 65536) or 65536)
+        limit = model_context_window(self.settings)
         budget = int(limit * 0.7)   # 给回复留 30%
         while len(self._chat_messages) > 1:
             used = sum(self._est_message(m) for m in self._chat_messages)
@@ -2094,49 +1833,28 @@ class AIChatDock(QDockWidget):
         if dismiss is not None:
             dismiss(False)
         plain = self.settings.get('ai_response_style', 'plain') == 'plain'
-        card = QWidget(self)
-        card.setObjectName('aiActionConfirmation')
-        card.setStyleSheet(
-            f'QWidget#aiActionConfirmation {{ background: {current_color("bg1")};'
-            f' border: 1px solid {current_color("btn_border")}; border-radius: 8px; }}')
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(10, 8, 10, 8)
-        layout.setSpacing(5)
-        heading = QLabel(t('AI 想执行这一步，请确认：') if plain else t('确认 AI 操作：'), card)
-        heading.setWordWrap(True)
-        layout.addWidget(heading)
-        details = QPlainTextEdit(card)
-        details.setReadOnly(True)
-        details.setPlainText(preview)
-        details.setFixedHeight(92)
-        layout.addWidget(details)
-        remember = QCheckBox(t('本次同类操作直接继续'), card)
-        layout.addWidget(remember)
-        buttons = QHBoxLayout()
-        approve = QPushButton(t('同意执行'), card)
-        decline = QPushButton(t('先不要'), card)
-        stop = QPushButton(t('停止任务'), card)
-        buttons.addWidget(approve)
-        buttons.addWidget(decline)
-        buttons.addWidget(stop)
-        layout.addLayout(buttons)
-        self.widget().layout().insertWidget(0, card)
-        self._confirm_card = card
+        container = self.widget()
+        workspace = container.rootObject()
+        workspace.showConfirmation(preview, {
+            "heading": t("AI 想执行这一步，请确认：") if plain else t("确认 AI 操作："),
+            "remember": t("本次同类操作直接继续"), "approve": t("同意执行"),
+            "decline": t("先不要"), "stop": t("停止任务"),
+        })
+        form = workspace.property("confirmationItem")
+        self._confirm_card = form
 
         def finish(approved=False):
             if ev.is_set():
                 return
-            result_box.append((approved, approved and remember.isChecked()))
+            result_box.append((approved, approved and form.property("remember")))
             ev.set()
             self._dismiss_action_confirmation = None
             self._confirm_card = None
-            card.hide()
-            card.deleteLater()
+            workspace.closeConfirmation()
 
         self._dismiss_action_confirmation = finish
-        approve.clicked.connect(lambda: finish(True))
-        decline.clicked.connect(lambda: finish(False))
-        stop.clicked.connect(self._stop_agent_run)
+        form.decision.connect(finish)
+        form.stop.connect(self._stop_agent_run)
         self.show()
 
     def _undo_last_setting(self):
@@ -2146,18 +1864,10 @@ class AIChatDock(QDockWidget):
     def _show_action_history(self):
         """Show the local audit trail without exposing it as a raw data file."""
         from launcher_app.ai.ai_action_log import recent_text
-        dlg = QDialog(self)
-        dlg.setWindowTitle(t('AI 操作记录'))
-        dlg.resize(650, 500)
-        layout = QVBoxLayout(dlg)
-        layout.addWidget(QLabel(t('记录保存在本机 AMCL/ai_actions.json；设置可用“撤销设置”回退。')))
-        text = QPlainTextEdit(recent_text())
-        text.setReadOnly(True)
-        layout.addWidget(text, 1)
-        close = QPushButton(t('关闭'))
-        close.clicked.connect(dlg.accept)
-        layout.addWidget(close)
-        dlg.exec()
+        assistant_text_dialog(self, t("AI 操作记录"),
+                              t("记录保存在本机 AMCL/ai_actions.json；设置可用“撤销设置”回退。"),
+                              recent_text(), editable=False, extra_label=t("任务记录"),
+                              extra_action=self._open_run_records)
 
     def _on_user_ask_ui(self, question, options, result_box, ev):
         """主线程:显示卡片，提交后唤醒 worker。"""
@@ -2170,14 +1880,14 @@ class AIChatDock(QDockWidget):
         self.show()
         self.raise_()
         self.tabs.setCurrentIndex(0)
-        self.ask_user_panel.show_question(question, options)
+        self.input.show_question(question, options)
 
     def _finish_user_ask(self, picked: list):
         pending = self._pending_user_ask
         if pending is None:
             return
         self._pending_user_ask = None
-        self.ask_user_panel.hide()
+        self.input.hide_question()
         result_box, ev = pending
         result_box.append(picked)
         ev.set()
@@ -2212,10 +1922,11 @@ class AIChatDock(QDockWidget):
             except Exception as e:
                 self.signals.error.emit(str(e))
             finally:
-                self._agent_running = False
+                self.signals.run_finished.emit()
 
         self._agent_cancel = threading.Event()
         self._agent_running = True
+        self.input.form.setProperty("running", True)
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_self_test(self, ok: bool):
@@ -2234,34 +1945,711 @@ class AIChatDock(QDockWidget):
     def _on_error(self, err: str):
         self._append_system(f"请求失败:{err}")
 
-    # ---- 技能管理(入口在 AI 子窗口顶部) ----
+    # ---- 技能管理(与聊天、归档共享同一个 Quick 场景) ----
     def open_skill_manager(self):
-        if self.main is not None and hasattr(self.main, "open_skill_manager"):
-            self.main.open_skill_manager()
-        else:
-            self._append_system("技能管理需要在主窗口打开")
+        self.skill_panel.refresh()
+        self.tabs.setCurrentIndex(3)
+
+    def _sync_skill_manager(self):
+        if self.main is not None and hasattr(self.main, "sync_skill_manager"):
+            self.main.sync_skill_manager()
 
     # ---- 设置 ----
     def apply_settings(self, settings: dict):
         """同步已保存配置及所有依赖配置的面板显示。"""
         self.settings = settings
         self._sync_preference_popover()
+        self._update_ctx_ring()
         self.update_vision_ui()
         self.update_local_status()
         self.maybe_preload_local()
 
     def open_settings(self):
-        def autosave(live: dict):
-            # 表单每次改动 → 立即落盘并同步三处(主窗/设置中心/dock),无需手动保存
-            self.settings = live
-            self.main.settings = live
-            if getattr(self.main, "settings_center", None) is not None:
-                self.main.settings_center.settings.update(live)
-            save_settings(live)
-            self.apply_settings(live)
-            settings_center = getattr(self.main, "settings_center", None)
-            if settings_center is not None and hasattr(settings_center, "refresh_ai_config_visibility"):
-                settings_center.refresh_ai_config_visibility()
+        self.input.form.closeChoices()
+        self.connection_controller.load(self.settings)
+        self.tabs.setCurrentIndex(4)
 
-        dlg = AISettingsDialog(self.settings, self, autosave=autosave)
-        dlg.exec()   # 改动已实时自动保存;关闭即结束,无需再点保存
+    def _save_connection_settings(self):
+        live = dict(self.settings)
+        live.update(self.connection_controller.values())
+        self._autosave_settings(live)
+
+    def _autosave_settings(self, live: dict):
+        # 表单每次改动 → 立即落盘并同步三处(主窗/设置中心/dock),无需手动保存
+        self.settings = live
+        self.main.settings = live
+        if getattr(self.main, "settings_center", None) is not None:
+            self.main.settings_center.settings.update(live)
+        save_settings(live)
+        self.apply_settings(live)
+        settings_center = getattr(self.main, "settings_center", None)
+        if settings_center is not None and hasattr(settings_center, "refresh_ai_config_visibility"):
+            settings_center.refresh_ai_config_visibility()
+
+
+class AIChatScene(AIChatController, QObject):
+    """AI chat controller bound to an AiTranscript.qml page in a shared Quick scene."""
+
+    archive_changed = Signal()
+    conversation_changed = Signal()
+    topLevelChanged = Signal(bool)
+    visibilityChanged = Signal(bool)
+
+    def __init__(self, host, root, messages, settings):
+        super().__init__(host)
+        self.main = host
+        self.settings = settings
+        self.history = ChatScene(self, root, messages)
+        self.input = _ChatInput(self.history, root)
+        from launcher_app.ui.task_tabs import EmbeddedTaskTabs
+        widget_host = host if getattr(host, "isWidgetType", lambda: False)() else None
+        self.tasks = EmbeddedTaskTabs(self, widget_host=widget_host)
+        self.history.tasks = self.tasks
+        root.showTasksChanged.connect(self.tasks.place_widget)
+        _bind_ai_chat(self, host, settings, self.history, self.input, floating_host=False)
+        self._container = self.history
+        self._dock_header = _SceneDockHeader(self)
+        self._resize_frame = None
+        self._embedded_ai = True
+        self._shell = None
+        self._visible = False
+        self._docked_width = 360
+        self._floating = False
+        self._floating_window = None
+        self._floating_wallpaper = None
+        self._floating_host = None
+        self._floating_component = None
+        self._floating_docked_parent = None
+        self._floating_geometry = None
+        self._floating_drag_origin = None
+        self._floating_drag_offset = None
+        self._floating_drag_cursor = None
+        self._floating_drag_touch = False
+        self._window_animation = None
+        self._scene_nav = None
+        self._scene_controls = None
+        self._scene_mode = None
+        self._scene_resize_root = None
+        self._scene_tasks = None
+        self._setup_scene_header()
+
+    def create_log_page(self, maximum_lines=20000):
+        return self.tasks.create_log(maximum_lines)
+
+    def rootObject(self):
+        return self.history.rootObject()
+
+    def attach_shell(self, shell):
+        self._shell = shell
+
+    def _setup_scene_header(self):
+        """Use the existing AiTabs header for the shared dock and floating view."""
+        root = self.rootObject()
+        nav = root.findChild(QObject, "windowTabs")
+        if nav is None:
+            return
+        labels = {
+            "chat": t("聊天"), "archive": t("记录/归档"), "tasks": t("任务和状态"),
+            "back": t("常规模式"),
+            "mode": t("AI 模式"), "skills": t("技能与 MCP"),
+            "skillsTip": t("管理 AI 技能、MCP、运行辅助和实验性工作流"),
+            "pin": t("窗口置顶"), "unpin": t("取消置顶"), "attach": t("贴到主窗口外侧"),
+            "close": t("隐藏 AI 助手"),
+        }
+        root.setProperty("windowChrome", True)
+        root.setProperty("windowLabels", labels)
+        nav.setProperty("labels", labels)
+        nav.setProperty("dockDragEnabled", True)
+        self._scene_nav = nav
+        for key, index in (("aiTab", 0), ("chat", 0), ("windowArchive", 1), ("tasks", 2)):
+            button = nav.findChild(QObject, key)
+            if button is not None:
+                button.clicked.connect(lambda i=index: self.tabs.setCurrentIndex(i))
+        tasks = nav.findChild(QObject, "tasks")
+        if tasks is not None:
+            self._scene_tasks = tasks
+        toggle_mode = getattr(self.main, "_queue_ai_mode_change", None)
+        mode = nav.findChild(QObject, "mode")
+        if mode is not None:
+            self._scene_mode = mode
+            if callable(toggle_mode):
+                mode.clicked.connect(toggle_mode)
+        focus_return = nav.findChild(QObject, "focusReturn")
+        if focus_return is not None and callable(toggle_mode):
+            focus_return.clicked.connect(toggle_mode)
+        skills = nav.findChild(QObject, "skills")
+        if skills is not None:
+            skills.clicked.connect(self.open_skill_manager)
+        controls = nav.findChild(QObject, "windowActions")
+        if controls is not None:
+            self._scene_controls = controls
+            controls.requested.connect(self._scene_window_action)
+        nav.dragStarted.connect(self._scene_drag_started)
+        nav.dragMoved.connect(self._scene_drag_moved)
+        nav.dragFinished.connect(self._scene_drag_finished)
+        nav.dragCancelled.connect(self._scene_drag_cancelled)
+        nav.attachRequested.connect(self._scene_attach_requested)
+        self.tabs.currentChanged.connect(self._scene_header_current)
+        self._scene_header_current(self.tabs.currentIndex())
+        frame = root.findChild(QObject, "floatingResizeFrame")
+        if frame is not None:
+            self._scene_resize_root = frame
+            frame.resizeRequested.connect(self._scene_resize_requested)
+        self._update_scene_header_floating()
+
+    def _scene_header_current(self, index):
+        if self._scene_nav is not None:
+            self._scene_nav.setProperty("current", int(index))
+
+    def _update_scene_header_floating(self):
+        nav = self._scene_nav
+        if nav is None:
+            return
+        floating = bool(self._floating)
+        nav.setProperty("floating", floating)
+        nav.setProperty("dragTip", t("拖动手柄，将聊天窗贴到主窗口左侧或右侧") if floating else "")
+        controls = self._scene_controls
+        if controls is not None:
+            actions = ["pin"] if floating else []
+            if floating and not self._is_wayland():
+                actions.append("attach")
+            controls.setProperty("actions", actions + ["close"])
+            if not floating:
+                controls.setProperty("pinned", False)
+        if self._scene_resize_root is not None:
+            self._scene_resize_root.setProperty("active", floating)
+
+    @staticmethod
+    def _scene_point(value):
+        convert = getattr(value, "toPoint", None)
+        return convert() if callable(convert) else value
+
+    @staticmethod
+    def _drag_cursor_available():
+        name = QGuiApplication.platformName().casefold()
+        return not (name.startswith("offscreen") or name.startswith("minimal"))
+
+    def _scene_drag_point(self, value):
+        """Use the physical cursor for mouse drags and QML points for touch."""
+        if (not getattr(self, "_floating_drag_touch", False)
+                and self._drag_cursor_available()):
+            cursor = QCursor.pos()
+            if any(screen.geometry().contains(cursor) for screen in QGuiApplication.screens()):
+                return cursor
+        return self._scene_point(value)
+
+    def _scene_drag_started(self, position):
+        if getattr(self, "_focus_mode", False):
+            return
+        self._floating_drag_touch = bool(
+            self._scene_nav is not None and self._scene_nav.property("touchDrag"))
+        cursor_origin = None
+        if not self._floating_drag_touch and self._drag_cursor_available():
+            cursor = QCursor.pos()
+            if any(screen.geometry().contains(cursor) for screen in QGuiApplication.screens()):
+                cursor_origin = cursor
+        self._floating_drag_origin = (
+            cursor_origin if cursor_origin is not None else self._scene_point(position))
+        self._floating_drag_cursor = None
+        if not self.isFloating():
+            self._floating_drag_offset = None
+            return
+        view = self._floating_window
+        self._floating_drag_offset = self._floating_drag_origin - view.position()
+
+    def _scene_drag_moved(self, position):
+        point = self._scene_drag_point(position)
+        if not self.isFloating():
+            if self._floating_drag_origin is None:
+                return
+            origin = self._floating_drag_origin
+            if origin == point:
+                return
+            self.setFloating(True)
+            if not self.isFloating():
+                return
+            self._floating_drag_offset = origin - self._floating_window.position()
+        if self._floating_drag_offset is not None and self._floating_window is not None:
+            window = self._floating_window
+            geometry = window.geometry()
+            geometry.moveTopLeft(point - self._floating_drag_offset)
+            # setPosition() bypasses the other setGeometry callers and used
+            # to send pointer-derived coordinates straight to QWindowsWindow.
+            window.setGeometry(self._safe_floating_geometry(geometry))
+
+    def _scene_drag_finished(self):
+        if self.isFloating():
+            self._snap_floating_window()
+            view = self._floating_window
+            if view is not None:
+                self._clamp_floating_window()
+                if not view.isVisible():
+                    view.show()
+                view.raise_()
+        self._floating_drag_origin = None
+        self._floating_drag_offset = None
+        self._floating_drag_cursor = None
+        self._floating_drag_touch = False
+
+    def _scene_drag_cancelled(self):
+        self._floating_drag_origin = None
+        self._floating_drag_offset = None
+        self._floating_drag_cursor = None
+        self._floating_drag_touch = False
+
+    def _scene_attach_requested(self):
+        self.setFloating(False)
+
+    def _scene_resize_requested(self, edges):
+        if not self.isFloating() or self._floating_window is None:
+            return
+        # The shared scene's floating window is a QQuickView (a QWindow itself).
+        # QWindow has no QWidget.windowHandle(); calling it here raised
+        # AttributeError whenever an edge handle was pressed.
+        window = self._floating_window
+        if window is not None:
+            window.startSystemResize(Qt.Edge(edges))
+
+    def _scene_window_action(self, action):
+        if action == "attach":
+            self.setFloating(False)
+        elif action == "close":
+            self.hide()
+            self.setFloating(False)
+        elif action == "pin" and self._scene_controls is not None and self._floating_window is not None:
+            from launcher_app.ui.anchored_window import set_window_pinned
+            pinned = not bool(self._scene_controls.property("pinned"))
+            if set_window_pinned(self._floating_window, pinned, keep_window_visible=True):
+                self._scene_controls.setProperty("pinned", pinned)
+
+    def _snap_floating_window(self):
+        view = self._floating_window
+        if view is None or self._is_wayland():
+            return
+        owner = self.main.geometry()
+        screen = self.main.screen()
+        area = screen.availableGeometry() if screen is not None else owner
+        width, height = view.width(), view.height()
+        if abs(view.x() - owner.x() - owner.width()) <= 24:
+            x = owner.x() + owner.width()
+            available = area.left() + area.width() - x
+            side = 'right'
+        elif abs(view.x() + width - owner.x()) <= 24:
+            available = owner.x() - area.left()
+            side = 'left'
+        else:
+            return
+        # 小屏上主窗口两侧常常没有完整的 360px 宽，吸附时收窄到剩余宽度，
+        # 再与主窗口顶对齐、同高。小于 240px 的窄条不吸附。
+        if available < 240:
+            return
+        width = min(width, available)
+        if side == 'left':
+            x = owner.x() - width
+        height = min(owner.height(), area.height())
+        y = max(area.top(), min(owner.y(), area.top() + area.height() - height))
+        from PySide6.QtCore import QRect
+        view.setGeometry(self._safe_floating_geometry(QRect(x, y, width, height)))
+        view.raise_()
+
+    def _clamp_floating_window(self):
+        view = self._floating_window
+        if view is None:
+            return
+        screen = QGuiApplication.screenAt(view.geometry().center()) or self.main.screen()
+        if screen is None:
+            return
+        area = screen.availableGeometry()
+        width = min(view.width(), area.width())
+        height = min(view.height(), area.height())
+        x = min(max(area.left(), view.x()), area.left() + area.width() - width)
+        y = min(max(area.top(), view.y()), area.top() + area.height() - height)
+        if (x, y, width, height) != (view.x(), view.y(), view.width(), view.height()):
+            from PySide6.QtCore import QRect
+            view.setGeometry(self._safe_floating_geometry(QRect(x, y, width, height)))
+
+    def _ensure_floating_window(self):
+        if self._floating_window is not None:
+            return
+        from PySide6.QtQml import QQmlComponent, QQmlEngine
+        from PySide6.QtQuick import QQuickView
+        app = QGuiApplication.instance()
+        engine = getattr(app, "_workspace_engine", None)
+        if engine is None:
+            engine = app._workspace_engine = QQmlEngine(app)
+        view = QQuickView(engine, None)
+        flags = Qt.WindowType.Tool
+        if not self._is_wayland():
+            flags |= Qt.WindowType.FramelessWindowHint
+        view.setFlags(flags)
+        view.setTitle(t("AI 助手"))
+        view.setColor(QColor(Qt.GlobalColor.transparent))
+        view.setResizeMode(QQuickView.ResizeMode.SizeRootObjectToView)
+        if self.main is not None and self.main.screen() is not None:
+            view.setScreen(self.main.screen())
+        component = QQmlComponent(engine, view)
+        url = QUrl("qrc:/amcl/ai-floating-host.qml")
+        component.setData(b"import QtQuick\nItem {}", url)
+        host = component.create()
+        if host is None:
+            raise RuntimeError("\n".join(error.toString() for error in component.errors()))
+        view.setContent(url, component, host)
+        view.widthChanged.connect(self._floating_view_resized)
+        view.heightChanged.connect(self._floating_view_resized)
+        self._floating_component = component
+        self._floating_host = host
+        self._floating_window = view
+        view.xChanged.connect(self._floating_view_moved)
+        view.yChanged.connect(self._floating_view_moved)
+        if getattr(self, "_floating_wallpaper", None) is None:
+            from launcher_app.ui.workspace.panel_wallpaper import WallpaperLayer
+            self._floating_wallpaper = WallpaperLayer(view)
+
+    def _floating_view_resized(self, *_args):
+        if self._floating and self._floating_window is not None:
+            root = self.rootObject()
+            root.setWidth(self._floating_window.width())
+            root.setHeight(self._floating_window.height())
+        self._update_floating_window_mask()
+        self._sync_wallpaper_view()
+
+    def _floating_view_moved(self, *_args):
+        self._sync_wallpaper_view()
+
+    def _sync_wallpaper_view(self):
+        """Show the same wallpaper slice behind the floating or focused chat.
+
+        The slice follows the window's offset relative to the main window,
+        clamped independently per axis so crossing an edge stops further
+        sampling along that axis instead of revealing empty pixels.
+        """
+        layer = getattr(self, "_floating_wallpaper", None)
+        root = self.rootObject()
+        if root is None:
+            return
+        if layer is None:
+            window = self._floating_window if self._floating else root.window()
+            if window is None:
+                return
+            from launcher_app.ui.workspace.panel_wallpaper import WallpaperLayer
+            layer = self._floating_wallpaper = WallpaperLayer(window)
+        scaled = getattr(self.main, "_wallpaper_scaled", None)
+        if scaled is None or scaled.isNull():
+            layer.clear()
+            return
+        from PySide6.QtCore import QPoint, QPointF, QRect, QSize
+        owner = self.main.geometry()
+        if self._floating and self._floating_window is not None:
+            view = self._floating_window
+            parent = view.contentItem()
+            if layer.parentItem() is not parent:
+                layer.setParentItem(parent)
+            rect = view.geometry()
+            size = view.size()
+        else:
+            parent = root.parentItem()
+            window = root.window()
+            if parent is None or window is None:
+                return
+            if layer.parentItem() is not parent:
+                layer.setParentItem(parent)
+            top_left = window.mapToGlobal(
+                root.mapToScene(QPointF(0, 0)).toPoint())
+            rect = QRect(top_left, QSize(max(1, round(root.width())),
+                                         max(1, round(root.height()))))
+            size = rect.size()
+        dx = max(0, min(rect.x() - owner.x(), max(0, owner.width() - rect.width())))
+        dy = max(0, min(rect.y() - owner.y(), max(0, owner.height() - rect.height())))
+        ox = int(getattr(self.main, "_wallpaper_ox", 0) or 0)
+        oy = int(getattr(self.main, "_wallpaper_oy", 0) or 0)
+        mask = getattr(self.main, "_wallpaper_mask", 0.6)
+        layer.set_frame(scaled, QPoint(ox + dx, oy + dy), size, mask, False)
+
+    def _update_floating_window_mask(self):
+        """Round the frameless floating window like the 14px main window."""
+        view = self._floating_window
+        if view is None:
+            return
+        from PySide6.QtGui import QRegion
+        width, height, radius = view.width(), view.height(), 14
+        if width < 2 * radius or height < 2 * radius:
+            view.setMask(QRegion())
+            return
+        region = QRegion(0, radius, width, height - 2 * radius)
+        region |= QRegion(radius, 0, width - 2 * radius, height)
+        for x in (0, width - 2 * radius):
+            for y in (0, height - 2 * radius):
+                region |= QRegion(x, y, 2 * radius, 2 * radius,
+                                  QRegion.RegionType.Ellipse)
+        view.setMask(region)
+
+    def _stop_floating_window_animation(self):
+        animation = getattr(self, "_window_animation", None)
+        self._window_animation = None
+        if animation is not None:
+            try:
+                animation.stop()
+                animation.deleteLater()
+            except RuntimeError:
+                pass
+        root = self.rootObject()
+        if root is not None:
+            root.setProperty("opacity", 1.0)
+            root.setProperty("scale", 1.0)
+
+    def _finish_floating_window_animation(self, group, opening):
+        if getattr(self, "_window_animation", None) is not group:
+            return
+        self._window_animation = None
+        root = self.rootObject()
+        if root is not None:
+            root.setProperty("opacity", 1.0)
+            root.setProperty("scale", 1.0)
+        try:
+            group.deleteLater()
+        except RuntimeError:
+            pass
+        if (not opening and not self._visible and self._floating
+                and self._floating_window is not None):
+            self._floating_window.setVisible(False)
+
+    def animate_floating_open(self):
+        """Fade/scale the floating chat in without reflowing the main page."""
+        root = self.rootObject()
+        view = self._floating_window
+        if (not self._floating or view is None or root is None
+                or not view.isVisible() or not self._visible):
+            return
+        from launcher_app.ui.ui_anim import is_animations_enabled
+        self._stop_floating_window_animation()
+        if not is_animations_enabled():
+            return
+        from PySide6.QtCore import QEasingCurve, QParallelAnimationGroup, QPropertyAnimation
+        root.setProperty("transformOrigin", 4)  # Item.Center
+        root.setProperty("opacity", 0.0)
+        root.setProperty("scale", 0.955)
+        group = QParallelAnimationGroup(self)
+        for name, start, end, duration in (
+                (b"opacity", 0.0, 1.0, 170),
+                (b"scale", 0.955, 1.0, 200)):
+            animation = QPropertyAnimation(root, name, group)
+            animation.setDuration(duration)
+            animation.setStartValue(start)
+            animation.setEndValue(end)
+            animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+            group.addAnimation(animation)
+        self._window_animation = group
+        group.finished.connect(
+            lambda group=group: self._finish_floating_window_animation(group, True))
+        group.start()
+
+    def animate_floating_hide(self):
+        """Retract the floating chat with the reverse animation."""
+        root = self.rootObject()
+        view = self._floating_window
+        if (not self._floating or view is None or root is None
+                or not self._visible or not view.isVisible()):
+            self.hide()
+            return
+        from launcher_app.ui.ui_anim import is_animations_enabled
+        if not is_animations_enabled():
+            self.hide()
+            return
+        self._stop_floating_window_animation()
+        # The logical state flips now; only the visual hides when animation ends.
+        self._visible = False
+        self.visibilityChanged.emit(False)
+        from PySide6.QtCore import QEasingCurve, QParallelAnimationGroup, QPropertyAnimation
+        root.setProperty("transformOrigin", 4)
+        group = QParallelAnimationGroup(self)
+        for name, start, end, duration in (
+                (b"opacity", 1.0, 0.0, 150),
+                (b"scale", 1.0, 0.955, 170)):
+            animation = QPropertyAnimation(root, name, group)
+            animation.setDuration(duration)
+            animation.setStartValue(start)
+            animation.setEndValue(end)
+            animation.setEasingCurve(QEasingCurve.Type.InCubic)
+            group.addAnimation(animation)
+        self._window_animation = group
+        group.finished.connect(
+            lambda group=group: self._finish_floating_window_animation(group, False))
+        group.start()
+
+    def _default_floating_geometry(self):
+        from PySide6.QtCore import QRect
+        owner = self.main.geometry()
+        owner_width = max(1, owner.width())
+        owner_height = max(1, owner.height())
+        # Keep the first floating geometry relative to the actual main window.
+        # Screen.availableGeometry() can contain odd HDR / virtual-desktop
+        # coordinates (e.g. 17k logical x on a 200% display); using that as the
+        # initial position produces an out-of-range QWindowsWindow::setGeometry.
+        width = max(320, int(self._docked_width or 360))
+        width = min(width, owner_width - 32) if owner_width > 352 else min(width, owner_width)
+        height = min(680, max(300, owner_height - 80))
+        x = owner.x() + max(0, owner_width - width - 24)
+        y = owner.y() + max(0, min(56, owner_height - height - 16))
+        return self._safe_floating_geometry(QRect(x, y, width, height))
+
+    def _safe_floating_geometry(self, geometry):
+        """Keep a QWindow target inside the signed Windows coordinate range.
+
+        On high-DPI screens Qt passes geometry to Windows multiplied by the
+        device pixel ratio.  A QScreen/owner on a remote desktop can have
+        logical coordinates whose doubled native value exceeds 32767; Windows
+        then clamps the window to +32767 and logs QWindowsWindow::setGeometry.
+        Clamp in logical pixels according to the actual screen ratio instead.
+        """
+        from PySide6.QtCore import QRect
+        ratio = 1.0
+        screen = self.main.screen() if self.main is not None else None
+        if screen is not None:
+            try:
+                ratio = max(1.0, float(screen.devicePixelRatio()))
+            except (AttributeError, TypeError, ValueError):
+                ratio = 1.0
+        limit = max(1, int(32767 / ratio) - 1)
+        width = max(1, geometry.width())
+        height = max(1, geometry.height())
+        # The whole frame, not just its origin, has to stay inside the signed
+        # 16-bit rectangle; an x at the limit still overflows by the width.
+        x = min(max(-limit, geometry.x()), max(-limit, limit - width + 1))
+        y = min(max(-limit, geometry.y()), max(-limit, limit - height + 1))
+        return QRect(x, y, width, height)
+
+    def _float_window(self):
+        self._ensure_floating_window()
+        view = self._floating_window
+        root = self.rootObject()
+        if self._floating_docked_parent is None:
+            self._floating_docked_parent = root.parentItem()
+        from PySide6.QtQml import QQmlExpression, QQmlEngine
+        expression = QQmlExpression(QQmlEngine.contextForObject(root), root, "anchors.fill = undefined")
+        expression.evaluate()
+        root.setParentItem(view.contentItem())
+        self._floating = True
+        geometry = self._safe_floating_geometry(
+            self._floating_geometry or self._default_floating_geometry())
+        view.setGeometry(geometry)
+        self._update_floating_window_mask()
+        root.setProperty("windowChrome", True)
+        self._scene_header_current(self.tabs.currentIndex())
+        self._update_scene_header_floating()
+        if self._scene_tasks is not None:
+            self._scene_tasks.setProperty("visible", True)
+        if self._shell is not None:
+            self._shell.set_side_panel(False, self._docked_width)
+        root.setWidth(view.width())
+        root.setHeight(view.height())
+        if self._visible:
+            view.show()
+        try:
+            if self.main.windowHandle() is not None:
+                view.setTransientParent(self.main.windowHandle())
+        except (AttributeError, TypeError):
+            pass
+        self._sync_wallpaper_view()
+
+    def _dock_window(self):
+        root = self.rootObject()
+        view = self._floating_window
+        self._floating = False
+        if view is not None:
+            self._floating_geometry = self._safe_floating_geometry(view.geometry())
+            view.hide()
+        parent = self._floating_docked_parent
+        if parent is not None:
+            root.setParentItem(parent)
+            from PySide6.QtQml import QQmlExpression, QQmlEngine
+            expression = QQmlExpression(QQmlEngine.contextForObject(root), root, "anchors.fill = parent")
+            expression.evaluate()
+        root.setProperty("windowChrome", True)
+        if self._shell is not None:
+            self._shell.set_side_panel(self._visible, self._docked_width)
+        if self._scene_tasks is not None:
+            self._scene_tasks.setProperty("visible", True)
+        self._floating_drag_origin = None
+        self._floating_drag_offset = None
+        self._floating_drag_cursor = None
+        self._floating_drag_touch = False
+        self._update_scene_header_floating()
+        self._sync_wallpaper_view()
+
+    def isVisible(self):
+        return bool(self._visible)
+
+    def isHidden(self):
+        return not self._visible
+
+    def setVisible(self, visible):
+        visible = bool(visible)
+        changed = visible != self._visible
+        self._visible = visible
+        if self._floating and self._floating_window is not None:
+            self._floating_window.setVisible(visible)
+        elif self._shell is not None:
+            self._shell.set_side_panel(visible, self._docked_width)
+        if changed:
+            self.visibilityChanged.emit(visible)
+
+    def show(self):
+        self.setVisible(True)
+
+    def hide(self):
+        self.setVisible(False)
+
+    def set_docked_width(self, width):
+        self._docked_width = max(0, int(width))
+        if self._shell is not None and self._visible:
+            self._shell.set_side_panel(True, self._docked_width)
+
+    def isFloating(self):
+        return bool(self._floating)
+
+    def setFloating(self, floating):
+        floating = bool(floating)
+        if floating == self.isFloating():
+            return
+        if self._shell is None:
+            if floating:
+                self.show()
+            return
+        if floating:
+            self._float_window()
+        else:
+            self._dock_window()
+        self.topLevelChanged.emit(floating)
+
+    def width(self):
+        if self._floating and self._floating_window is not None:
+            return self._floating_window.width()
+        return self._docked_width
+
+    def geometry(self):
+        from PySide6.QtCore import QRect
+        if self._floating and self._floating_window is not None:
+            return self._floating_window.geometry()
+        return QRect(0, 0, self._docked_width, self.height() if hasattr(self, "height") else 0)
+
+    def setGeometry(self, *args):
+        if not self._floating or self._floating_window is None:
+            return
+        if len(args) == 1:
+            self._floating_window.setGeometry(self._safe_floating_geometry(args[0]))
+        elif len(args) == 4:
+            from PySide6.QtCore import QRect
+            self._floating_window.setGeometry(
+                self._safe_floating_geometry(QRect(args[0], args[1], args[2], args[3])))
+
+    def raise_(self):
+        if self._floating and self._floating_window is not None:
+            self._floating_window.raise_()
+
+    def activateWindow(self):
+        if self._floating and self._floating_window is not None:
+            self._floating_window.requestActivate()
+
+    def isActiveWindow(self):
+        return bool(self._floating and self._floating_window is not None
+                    and self._floating_window.isActive())

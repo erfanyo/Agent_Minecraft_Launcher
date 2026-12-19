@@ -103,15 +103,36 @@ class ImportCompletionTests(unittest.TestCase):
             self.assertEqual(progress[-1][0], progress[-1][1])
             self.assertEqual(sorted(done for done, _ in progress), [done for done, _ in progress])
 
+    def test_import_anchor_is_quick_and_preserves_enabled_action(self):
+        from PySide6.QtWidgets import QApplication
+        from tests.unit.legacy_server_center import ServerCenter
+        from launcher_app.ui.workspace.quick_surface import QuickSurface
+        app = QApplication.instance() or QApplication([])
+        with patch.object(ServerCenter, 'choose_import', autospec=True) as choose:
+            panel = ServerCenter()
+            try:
+                self.assertIsInstance(panel.import_btn, QuickSurface)
+                panel.import_btn.click()
+                choose.assert_called_once_with(panel)
+                panel.import_btn.setEnabled(False)
+                panel.import_btn.click()
+                choose.assert_called_once_with(panel)
+                panel.import_btn.setEnabled(True)
+                self.assertTrue(panel.import_btn.isEnabled())
+            finally:
+                panel.close()
+                panel.deleteLater()
+                app.processEvents()
+
     def test_ui_failure_updates_log_and_state(self):
         import time
         from PySide6.QtWidgets import QApplication
-        from launcher_app.servers.server_center import ServerCenter
+        from tests.unit.legacy_server_center import ServerCenter
         app = QApplication.instance() or QApplication([])
         panel = ServerCenter()
         def fail(_):
             raise PermissionError('simulated access denied')
-        with patch('launcher_app.servers.server_center.QMessageBox.warning') as warning:
+        with patch('launcher_app.servers.server_center.task_warning') as warning:
             panel._run(fail, lambda _: None)
             deadline = time.monotonic() + 5
             while panel._busy and time.monotonic() < deadline:
@@ -120,12 +141,12 @@ class ImportCompletionTests(unittest.TestCase):
             self.assertFalse(panel._busy)
             self.assertTrue(panel.import_btn.isEnabled())
             self.assertIn('simulated access denied', panel.log.toPlainText())
-            self.assertIn('处理失败', panel.task_status.text())
+            self.assertIn('处理失败', panel.task_form.property("status"))
             warning.assert_called_once()
         panel.close()
 
     def test_large_progress_fits_qt_integer(self):
-        from launcher_app.servers.server_center import ServerCenter
+        from tests.unit.legacy_server_center import ServerCenter
         task = Mock()
         ServerCenter._report_progress(task, 8 * 1024**3, 16 * 1024**3)
         task.report_progress.assert_called_once_with(500, 1000)

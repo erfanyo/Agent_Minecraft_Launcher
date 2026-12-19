@@ -20,7 +20,17 @@
 """
 import sys
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtGui import QGuiApplication
+
+_motion_enabled = True
+
+def set_motion_preference(enabled: bool):
+    global _motion_enabled
+    _motion_enabled = bool(enabled)
+
+def is_animations_enabled() -> bool:
+    return _motion_enabled
+
 
 _THEME_MODE = 'system'
 
@@ -41,7 +51,7 @@ def is_dark_mode() -> bool:
     """Resolve the app theme; system mode reads the OS scheme only."""
     if _THEME_MODE != 'system':
         return _THEME_MODE == 'dark'
-    app = QApplication.instance()
+    app = QGuiApplication.instance()
     if app is None:
         return False
     try:
@@ -85,7 +95,7 @@ COLOR_SLOTS = {
     "accent_bg_hover": ("#3D80E8", "#2F7FE8"),
     "accent_bg_pressed": ("#265FB8", "#175CB5"),
     "btn_disabled_bg": ("#44506A", "#B9C4D6"),
-    "btn_disabled_text": ("#9AA4B8", "#788397"),
+    "btn_disabled_text": ("#bec7d7", "#4c586c"),
     "sel_bg": ("rgba(91,141,239,0.30)", "rgba(59,142,234,0.20)"),
     "list_hover": ("rgba(255,255,255,0.08)", "rgba(59,142,234,0.08)"),
     "menu_sel": ("rgba(91,141,239,0.20)", "rgba(59,142,234,0.16)"),
@@ -146,11 +156,11 @@ def get_custom_colors() -> dict:
 def current_token(name: str) -> str:
     """取某颜色槽的当前值:自定义主题优先(仅 COLOR_SLOTS 槽),否则按深浅色默认。
     兼容 COLOR_SLOTS 与新增 COLOR_TOKENS 两类槽名。"""
+    if name in _CUSTOM_COLORS:
+        return _CUSTOM_COLORS[name]
     if _WALLPAPER_ACTIVE and name in _WALLPAPER_OVERRIDES:
         dark, light = _WALLPAPER_OVERRIDES[name]
         return dark if is_dark_mode() else light
-    if name in _CUSTOM_COLORS:
-        return _CUSTOM_COLORS[name]
     dark, light = _ALL_COLORS.get(name, ("#000000", "#000000"))
     return dark if is_dark_mode() else light
 
@@ -165,7 +175,7 @@ _WALLPAPER_OVERRIDES = {
     "btn_bg":           ("rgba(58,64,74,0.62)",  "rgba(246,248,252,0.62)"),
     "btn_bg_pressed":   ("rgba(48,54,63,0.62)",  "rgba(232,237,245,0.62)"),
     "btn_disabled_bg":  ("rgba(74,84,104,0.50)", "rgba(190,200,214,0.50)"),
-    "bg0":              ("rgba(46,52,62,0.62)",  "rgba(255,255,255,0.62)"),
+    "bg0":              ("rgba(46,52,62,0.86)",  "rgba(255,255,255,0.88)"),
     "bg2":              ("rgba(58,64,74,0.62)",  "rgba(246,248,252,0.62)"),
 }
 

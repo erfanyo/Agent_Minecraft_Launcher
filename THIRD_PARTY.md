@@ -12,6 +12,7 @@
 - 许可:  **MIT**(llama.cpp 本身,版权 Georgi Gerganov 及贡献者)
   - 文本见 https://github.com/ggml-org/llama.cpp/blob/master/LICENSE
 - 第三方附带: LLVM OpenMP runtime(许可见运行时目录 `LICENSE-LLVM-OpenMP`)。
+- 分发方式: **不内嵌启动器 exe**；只放在可选的 `AgentMinecraftLauncher-Windows-LocalAI-Runtime.zip` 中，由用户按需安装本地 AI 时使用。
 
 ## 2. 内置本地模型 (Qwen3.5-0.8B 系列 GGUF)
 - Qwen3.5-0.8B 通用版 / Qwen3.5-0.8B Function-Calling(xLAM) 微调版
@@ -25,6 +26,7 @@
 - 更多(如 PySide6/Qt、requests 等 Python 依赖)随其各自许可,见 requirements 对应上游。
 
 ---
-如需核对内嵌二进制未被篡改:
-- llama.cpp 随启动器 exe 打包,exe 由作者 GPG 签名(见 `erfanyo.asc` / `build_release.ps1`),
-  任意对二进制的改动都会使 exe 签名失效。
+如需核对分发文件未被篡改:
+- `AgentMinecraftLauncher-Windows-LocalAI-Runtime.zip` 是 llama.cpp 与本地模型的独立可选运行包，
+  按需下载安装；它不再内嵌在启动器 exe 中。`build_release.ps1` 会为可用产物生成 SHA256。
+- 启动器 exe 仍由作者 GPG 签名(见 `erfanyo.asc` / `build_release.ps1`)；核对本地 AI 运行包时请同时核对发布页的 SHA256。

@@ -15,8 +15,8 @@ WATCH_MODS = ("create",)
 
 def register(api):
     def build(ctx):
-        from launcher_app.ui.pack_folder_ui import PackFolderPanel
-        return PackFolderPanel(
+        from launcher_app.ui.pack_folder_ui import pack_folder_scene
+        return pack_folder_scene(
             os.path.join(ctx.instance_dir, 'schematics'),
             title='投影原理图(Create)',
             exts=('.nbt',),

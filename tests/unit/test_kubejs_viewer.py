@@ -99,17 +99,15 @@ class KubejsViewerWidgetTests(unittest.TestCase):
                 f.write('console.log("hello")')
             viewer = KubejsViewer(root)
             self.addCleanup(self._destroy, viewer)
-            self.assertEqual(viewer.tree.topLevelItemCount(), 1)
-            scripts = viewer.tree.topLevelItem(0)
-            self.assertEqual(scripts.childCount(), 1)
-            viewer.tree.setCurrentItem(scripts.child(0))
-            self.assertIn('hello', viewer.view.toPlainText())
+            self.assertEqual(len(viewer.paths), 1)
+            viewer.scene.choose.emit(0)
+            self.assertIn('hello', viewer.scene.property("sourceText"))
 
     def test_viewer_handles_missing_dir(self):
         viewer = KubejsViewer(os.path.join('no', 'such'))
         self.addCleanup(self._destroy, viewer)
-        self.assertEqual(viewer.tree.topLevelItemCount(), 0)
-        self.assertIn('未找到', viewer.title.text())
+        self.assertEqual(len(viewer.paths), 0)
+        self.assertIn('未找到', viewer.scene.property("title"))
 
     @staticmethod
     def _destroy(viewer):

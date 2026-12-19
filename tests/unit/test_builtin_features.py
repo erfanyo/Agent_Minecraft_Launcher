@@ -17,7 +17,7 @@ def test_formal_features_ignore_old_plugin_disable_flags_and_do_not_download():
     assert {p[2] for p in pm.CENTER_PAGES['online']} >= {'陶瓦联机', 'EasyTier 设置'}
     assert {row[0] for row in pm.INSTANCE_SECTIONS} >= {
         'create_schematics', 'hotai_patches', 'tacz_gunpacks', 'tlm_packs', 'ysm_skins'}
-    assert {row[0] for row in settings_pages()} == {'browser_assistant', 'lan_bridge'}
+    assert {row[0] for row in settings_pages()} == {'browser_assistant', 'mcp_server'}
 
 
 def test_builtin_ids_cannot_be_installed_or_discovered_as_plugins(tmp_path):
@@ -29,12 +29,12 @@ def test_builtin_ids_cannot_be_installed_or_discovered_as_plugins(tmp_path):
 
 
 def test_default_disabled_plugin_is_not_imported_before_user_enables_it(tmp_path):
-    path = tmp_path / 'mcp_server.py'
+    path = tmp_path / 'optional_plugin.py'
     path.write_text('PLUGIN_DEFAULT_ENABLED = False\nPLUGIN_API_VERSION = 1\n'
                     'raise RuntimeError("must not execute")\ndef register(api): pass\n')
     with patch.object(pm, 'PLUGIN_DIR', str(tmp_path)), patch.object(pm, '_load_plugin_module') as load:
         result = pm.load_all({})
-    assert result == {'mcp_server': False}
+    assert result == {'optional_plugin': False}
     load.assert_not_called()
 
 
@@ -47,7 +47,7 @@ def test_legacy_network_config_is_reused_without_creating_a_new_copy():
     assert lan_bridge._terracotta_path == 'existing-terracotta.exe'
 
 
-def test_official_catalog_only_contains_mcp():
+def test_official_catalog_does_not_relist_builtin_features():
     import json
     data = json.loads((Path(__file__).resolve().parents[2] / 'plugins.json').read_text(encoding='utf-8'))
-    assert [row['name'] for row in data['plugins']] == ['mcp_server']
+    assert not ({row['name'] for row in data['plugins']} & set(FEATURE_IDS))

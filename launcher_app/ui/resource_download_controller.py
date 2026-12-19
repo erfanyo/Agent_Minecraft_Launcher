@@ -19,7 +19,6 @@ class ResourceDownloadController:
             return
         job = ResourceDownloadJob(hit, version, instance, target_dir, sub_dir)
         review = job.dependency_review()
-        dependencies, skipped = (), False
         if review.missing or review.optional or review.incompatible:
             lines = [hit.get('title', hit['slug']) + ' 的依赖提示:']
             if review.missing:
@@ -33,13 +32,23 @@ class ResourceDownloadController:
                 choices.append(('跳过前置，继续下载', 'skip'))
             choices.append(('取消', None))
             note = '跳过必需前置后，Mod 可能无法加载。' if review.missing else '是否继续下载该 Mod？'
-            selected = task_choice(self.parent, '依赖提示', '\n'.join(lines) + '\n\n' + note, choices)
-            if selected == 'install':
-                dependencies = review.missing
-            elif selected == 'skip':
-                skipped = True
-            else:
+            prompt = '\n'.join(lines) + '\n\n' + note
+            def proceed(selected):
+                if selected == 'install':
+                    dependencies, skipped = review.missing, False
+                elif selected == 'skip':
+                    dependencies, skipped = (), True
+                else:
+                    return
+                self.submit(lambda status, progress: job.run(
+                    status, progress, dependencies=dependencies, skipped_dependencies=skipped))
+            show_choice = getattr(self.parent, "_prompt_system_choice", None)
+            if callable(show_choice) and show_choice(
+                    prompt, [(value, label) for label, value in choices if value is not None], proceed):
                 return
+            proceed(task_choice(self.parent, '依赖提示', prompt, choices))
+            return
+        dependencies, skipped = (), False
         self.submit(lambda status, progress: job.run(
             status, progress, dependencies=dependencies, skipped_dependencies=skipped))
 

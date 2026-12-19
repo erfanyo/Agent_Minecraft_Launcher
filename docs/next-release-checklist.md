@@ -1,5 +1,12 @@
 # 下一版本发布清单
 
+## 2.0.0-alpha 打包调整（2026-12-16）
+
+- 标准版 exe 不再内置 llama.cpp 和本地模型；本地 AI 运行时与 GGUF 改放单独的
+  `AgentMinecraftLauncher-Windows-LocalAI-Runtime.zip` 可选运行包，用户按需下载并解压到启动器目录。
+- 构建脚本默认仍会生成可选运行包；`-SkipLocalAI` / CI `include_local_ai=false` 可只构建标准版。
+- 校验 `SHA256SUMS.txt` 时只核对实际生成的 Windows 产物；发布资产按新文件名上传。
+
 ## 1.2.0 已正式发布（2026-10-29）
 
 - 正式版：https://github.com/erfanyo/Agent_Minecraft_Launcher/releases/tag/v1.2.0 ，已公开、非预发布，latest API 已指向 v1.2.0。

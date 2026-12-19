@@ -24,15 +24,17 @@ DEFAULTS = {
     "last_played_instance": "", # 最近一次成功启动的实例;首页启动时优先选中
     "java_paths": {},            # Java 大版本首选路径，如 {"8": ".../java.exe"};实例设置可覆盖
     "game_dir": "",              # 游戏目录(.minecraft 位置;空 = 启动器目录下默认位置)
+    "horizon_launcher_path": "",
     "skills": {},                # 技能启停状态 {技能id: true/false}(见 skill_manager.py)
     "backup_remind_on_exit": True,
     "backup_auto_on_exit": False,
     "language": "auto",          # 界面语言:auto(跟随系统)/ zh / en / 语言包id(如玩梗版;见 i18n.py)
     "sync_minecraft_language": True,  # 启动前用启动器/系统语言同步实例 options.txt 的 lang 项
-    "ui_mode": "beginner",       # 界面模式:beginner=全面(多提示/科普)/ expert=摘要(精简)。
-                                 # 对外显示名叫「全面 / 摘要」(不用"新手/专家",免得显得看不起新手);
-                                 # 值保持 beginner/expert 以兼容旧配置。
-    "microsoft_login": True,
+"ui_mode": "beginner",       # 界面模式:beginner=全面(多提示/科普)/ expert=摘要(精简)。
+# 对外显示名叫「全面 / 摘要」(不用"新手/专家",免得显得看不起新手);
+# 值保持 beginner/expert 以兼容旧配置。
+"ai_focus_mode": False,      # 关闭时是否停在 AI 模式；下次启动沿用这个模式。
+"microsoft_login": True,
 
     "login_method": "offline",   # 登录方式:offline(离线昵称) / microsoft(微软正版)。
                                  # 正版登录后这里变成 microsoft,启动游戏用正版凭证。
@@ -96,7 +98,6 @@ DEFAULTS = {
     # 是否用官方由 mirror_strategy 决定,这里不再出现 "official"
     "mirror_source": "bmclapi",
     "custom_mirrors": [],          # 自定义镜像源列表:[{"id","name","url"}]
-    "curseforge_api_key": "",     # 仅供获批 Third-Party API Key 的开发者预览（本机保存）
     "plugin_registries": [
         # 默认填官方插件仓库(erfanyo/Agent_Minecraft_Launcher);用户可手动添加其它仓库
         {"url": "https://github.com/erfanyo/Agent_Minecraft_Launcher", "name": "erfanyo/Agent_Minecraft_Launcher"},

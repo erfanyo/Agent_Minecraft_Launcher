@@ -3,6 +3,7 @@ import threading
 
 import pytest
 from PySide6.QtCore import Qt, QObject, Signal
+from PySide6.QtQuick import QQuickView
 from PySide6.QtWidgets import QPushButton
 from launcher_app.ui.ui_tokens import set_theme_mode, current_token
 from launcher_app.ui.ui_style import refresh_theme
@@ -19,9 +20,13 @@ class FakeWorker(QObject):
 
 
 def choose(hub, index=0):
-    button = hub.card.findChild(QPushButton, f'task_confirmation_choice_{index}')
-    assert button is not None and button.isEnabled()
-    button.click()
+    hub.form.choose(index)
+
+
+def test_floating_windows_have_translucent_compositor_backing(hub):
+    assert isinstance(hub.details, QQuickView) and isinstance(hub.card, QQuickView)
+    assert hub.details.color().alpha() == 0
+    assert hub.card.color().alpha() == 0
 
 
 def test_two_tasks_keep_separate_progress_and_tabs(hub):
@@ -30,8 +35,8 @@ def test_two_tasks_keep_separate_progress_and_tabs(hub):
     hub.update_task(first, done=1, total=4)
     hub.update_task(second, done=3, total=10)
     assert hub.tabs.count() == 2
-    assert hub.tasks[first].view['progress'].value() == 250
-    assert hub.tasks[second].view['progress'].value() == 300
+    assert hub.tasks[first].view.property("progress") == 250
+    assert hub.tasks[second].view.property("progress") == 300
     assert hub.ball._task_summary[:2] == (2, 0)
 
 
@@ -46,7 +51,7 @@ def test_only_answered_task_continues(hub):
     assert hub.ball._task_summary[:2] == (0, 2)
     choose(hub)
     assert answers == [(first, True)]
-    assert hub.question.text() == '删除副本？'
+    assert hub.form.property("message") == '删除副本？'
     choose(hub, 1)
     assert answers == [(first, True), (second, False)]
     assert not hub.card.isVisible()
@@ -62,7 +67,7 @@ def test_collapse_and_reopen_does_not_answer(hub, qtbot):
     assert answers == []
     qtbot.mouseClick(hub.ball, Qt.MouseButton.LeftButton)
     assert hub.card.isVisible() and answers == []
-    assert hub.question.text() == '开始？'
+    assert hub.form.property("message") == '开始？'
 
 
 def test_clicking_launcher_collapses_without_losing_question(hub, qtbot):
@@ -110,7 +115,7 @@ def test_worker_results_and_retry(hub):
     hub.attach_background(worker, task)
     worker.status.emit('准备文件')
     worker.progress.emit(3 * 1024**3, 4 * 1024**3)
-    assert hub.tasks[task].view['progress'].value() == 750
+    assert hub.tasks[task].view.property("progress") == 750
     worker.failed.emit('模拟失败')
     assert hub.tasks[task].state == 'failed' and hub.ball._failed
     assert hub.begin_task('重试', task_id=task) == task
@@ -151,7 +156,7 @@ def test_report_marshals_worker_thread_updates(hub, qtbot):
     thread.start()
     thread.join(timeout=2)
     qtbot.waitUntil(lambda: hub.tasks[task].message == '后台进度')
-    assert hub.tasks[task].view['progress'].value() == 400
+    assert hub.tasks[task].view.property("progress") == 400
 
 
 @pytest.mark.parametrize('mode', ['dark', 'light'])
@@ -161,8 +166,10 @@ def test_theme_switch_updates_existing_windows_and_progress(hub, mode):
     refresh_theme()
     set_theme_mode(mode)
     refresh_theme()
-    assert current_token('bg0') in hub.card.styleSheet()
-    assert current_token('bg1') in hub.tasks[task].view['progress'].styleSheet()
+    from launcher_app.ui.workspace.quick_theme import refresh_surfaces, theme
+    refresh_surfaces()
+    assert hub.card.content.property("colors")["bg1"] == theme()["bg1"]
+    assert hub.tasks[task].view.property("colors")["bg1"] == theme()["bg1"]
 
 
 def test_shutdown_releases_all_pending_requests(hub):
@@ -188,7 +195,7 @@ def test_drag_confirmation_keeps_question_and_position(hub, qtbot, monkeypatch):
     task = hub.begin_task('拖动测试')
     answers = []
     hub.request_confirmation(task, '确认', '继续？', [('继续', True)], answers.append)
-    monkeypatch.setattr(hub.card.windowHandle(), 'startSystemMove', lambda: False)
+    monkeypatch.setattr(hub.card, 'startSystemMove', lambda: False)
     header = hub.card.header
     original = hub.card.pos()
     # The initial card is at the lower/right screen edge on small DPI-scaled
@@ -211,7 +218,7 @@ def test_confirmation_callback_can_queue_next_question(hub):
         hub.request_confirmation(task, '第二步', '继续打包？', [('打包', True)], answers.append)
     hub.request_confirmation(task, '第一步', '开始测试？', [('测试', True)], first)
     choose(hub)
-    assert hub.question.text() == '继续打包？' and hub.card.isVisible()
+    assert hub.form.property("message") == '继续打包？' and hub.card.isVisible()
     choose(hub)
     assert answers == [True, True]
 
@@ -221,8 +228,7 @@ def test_long_confirmation_remains_scrollable_and_on_screen(hub, qtbot):
     task = hub.begin_task('长提示')
     hub.request_confirmation(task, '确认', '较长的说明内容，请核对。\n' * 150,
                              [('确认', True)], lambda _: None)
-    scroll = hub.card.findChild(QScrollArea)
-    qtbot.waitUntil(lambda: scroll.verticalScrollBar().maximum() > 0)
+    qtbot.waitUntil(lambda: hub.form.property("scrollRange") > 0)
     assert hub.card.screen().availableGeometry().contains(hub.card.geometry())
 
 
@@ -351,3 +357,134 @@ def test_owner_hide_interrupts_animation_and_restores_geometry(hub, qtbot):
     assert hub.details._animation.state() == QVariantAnimation.State.Stopped
     assert hub.details.geometry() == target
     assert hub.details.windowOpacity() == 1.0
+
+
+def test_status_bubble_prioritizes_failure_and_follows_ball(hub, qtbot):
+    from launcher_app.ui.status_bubble import StatusBubble
+
+    bubble = StatusBubble(hub.ball)
+    hub.notice.connect(bubble.report)
+    task = hub.begin_task('导入整合包')
+    assert bubble.isVisible() and bubble.timer.interval() == 2000
+    hub.finish_task(task, 'failed', '缺少文件')
+    assert bubble.error and bubble.timer.interval() == 5000
+    bubble.report_status('普通更新')
+    assert '缺少文件' in bubble.rootObject().property("message")
+    hub.ball.move(0, 10)
+    assert not bubble.geometry().intersects(hub.ball.geometry())
+    assert bubble.parentWidget().rect().contains(bubble.geometry())
+    bubble.timer.start(1)
+    qtbot.waitUntil(bubble.isHidden)
+    assert not bubble.error
+
+def test_quick_log_limit_and_reopening_tab(hub):
+    task = hub.begin_task("日志")
+    view = hub.tasks[task].view
+    view.appendLog("\n".join(str(i) for i in range(2004)))
+    view.appendLog("<b>literal</b>")
+    lines = view.findChild(QObject, "taskLog").property("text").splitlines()
+    assert len(lines) == 2000 and lines[0] == "5" and lines[-1] == "<b>literal</b>"
+    hub.tabs.form.closeTab.emit(0)
+    assert not hub.tabs.count()
+    hub.show_task(task)
+    assert hub.tabs.count() == 1 and hub.tasks[task].view is view
+
+
+def test_progress_pages_share_scene_and_switch_to_controller_page(hub):
+    first = hub.begin_task("第一项")
+    second = hub.begin_task("第二项")
+    first_view = hub.tasks[first].view
+    second_view = hub.tasks[second].view
+    assert first_view.parentItem() is second_view.parentItem()
+    controller = QPushButton("操作")
+    third = hub.begin_task("控制器", page=controller)
+    hub.show_task(third)
+    assert not controller.isHidden()
+    hub.tabs.form.closeTab.emit(0)
+    assert hub.tabs.current is controller
+    assert hub.tabs.form.property("activeIndex") == 1
+    hub.show_task(first)
+    assert controller.isHidden() and hub.tabs.current is first_view
+    hub.tabs.form.selectTab.emit(0)
+    assert hub.tabs.current is second_view
+
+
+def test_native_details_keep_widget_controller_aligned(hub, qtbot):
+    from launcher_app.ui.ui_anim import set_animations_enabled
+    set_animations_enabled(False)
+    cancelled = []
+    controller = QPushButton("操作")
+    task = hub.begin_task("控制器", page=controller, cancel=lambda: cancelled.append(True))
+    hub.show_task(task)
+    assert controller.isVisible() and controller.parentWidget() is hub.owner
+    assert controller.windowHandle().transientParent() is hub.details
+    qtbot.waitUntil(lambda: controller.width() > 0 and controller.height() > 0)
+    bounds = hub.details.content.property("pageBounds").toRect()
+    assert controller.size() == bounds.size()
+    offset = controller.geometry().topLeft() - hub.details.geometry().topLeft()
+    hub.details.move(hub.details.x() + 20, hub.details.y() - 10)
+    qtbot.waitUntil(lambda: controller.geometry().topLeft() - hub.details.geometry().topLeft() == offset)
+    hub.details.collapse(hub.ball)
+    assert not hub.details.isVisible() and not controller.isVisible()
+    hub.present()
+    assert hub.details.isVisible() and controller.isVisible()
+    assert controller.geometry().topLeft() - hub.details.geometry().topLeft() == offset
+    hub.details.close()
+    assert not controller.isVisible() and cancelled == []
+
+
+def test_embedded_task_pages_follow_chat_navigation(qtbot):
+    from PySide6.QtWidgets import QWidget
+    from launcher_app.ai.chat_workspace import ChatWorkspace
+
+    workspace = ChatWorkspace()
+    assert workspace.form.window() is workspace.tasks.form.window()
+    qtbot.addWidget(workspace)
+    workspace.resize(480, 360)
+    workspace.show()
+    tabs = workspace.tasks
+    controller = QWidget()
+    tabs.addTab(controller, "服务端")
+    assert controller.isHidden()
+    workspace.rootObject().setCurrentIndex(2)
+    expected_y = tabs.form.property("y") + tabs.form.property("headerHeight")
+    assert controller.isVisible() and controller.y() == expected_y
+    progress = tabs.create_progress(False)
+    tabs.addTab(progress, "导入")
+    tabs.setCurrentWidget(progress)
+    assert controller.isHidden() and progress.window() is workspace.quickWindow()
+    progress.appendLog("ready")
+    tabs.removeTab(1)
+    assert controller.isVisible()
+    workspace.rootObject().setCurrentIndex(0)
+    assert controller.isHidden()
+    tabs.addTab(progress, "导入")
+    tabs.setCurrentWidget(progress)
+    workspace.rootObject().setCurrentIndex(2)
+    assert progress.findChild(QObject, "taskLog").property("text") == "ready"
+
+
+def test_launcher_log_shares_chat_scene_and_survives_reopen(qtbot):
+    from PySide6.QtWidgets import QWidget
+    from launcher_app.ai.chat_workspace import ChatWorkspace
+
+    workspace = ChatWorkspace()
+    qtbot.addWidget(workspace)
+    workspace.resize(480, 360)
+    workspace.show()
+    log = workspace.create_log_page(maximum_lines=3)
+    tabs = workspace.tasks
+    tabs.addTab(log, "启动器日志")
+    workspace.rootObject().setCurrentIndex(2)
+    tabs.setCurrentWidget(log)
+    assert not isinstance(log, QWidget)
+    assert log.window() is workspace.quickWindow()
+    assert log.property("searchController") is not None
+    log.appendLog("one\ntwo\nthree\nfour")
+    assert log.findChild(QObject, "taskLog").property("text") == "two\nthree\nfour"
+    tabs.removeTab(0)
+    assert tabs.count() == 0
+    tabs.addTab(log, "启动器日志")
+    tabs.setCurrentWidget(log)
+    assert log.isVisible()
+    assert log.property("text") == "two\nthree\nfour"

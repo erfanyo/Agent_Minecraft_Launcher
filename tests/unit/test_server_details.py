@@ -132,15 +132,14 @@ class ServerDetailsTests(unittest.TestCase):
             record = self._record(temp)
             view = self._make_view()
             view.set_server(record)
-            self.assertIn('whitelist', view._player_lists)
-            # 直接走模块层,验证视图暴露的刷新钩子能读到写入结果
-            result = spl.apply_entries(record['path'], 'whitelist',
-                                       spl.add_entry([], 'whitelist',
-                                                     name='Steve', uuid='u1'))
-            self.assertTrue(result['ok'], result)
-            view._player_lists['whitelist']()
+            view.shell.switch_to(view.shell.menu.items().index('玩家名单'))
+            form = view.shell.stack.currentWidget().rootObject()
+            form.change.emit('whitelist', 'Steve', True)
             entries, _ = spl.read_entries(record['path'], 'whitelist')
             self.assertEqual([spl.entry_name(e) for e in entries], ['Steve'])
+            form.change.emit('whitelist', 'Steve', False)
+            self.assertEqual(spl.read_entries(record['path'], 'whitelist')[0], [])
+
 
 
 if __name__ == '__main__':

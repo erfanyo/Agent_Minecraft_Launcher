@@ -48,16 +48,61 @@ def test_immediate_confirmation_does_not_enter_task_queue(hub):
     def answer():
         prompt = hub.parent().findChild(type(hub.parent()), 'local_action_confirmation')
         assert prompt is not None
-        prompt.findChild(QPushButton, 'local_action_choice_0').click()
+        prompt.rootObject().choose(0)
     QTimer.singleShot(0, answer)
     result = action_question(hub.parent(), '确认删除', '删除这个模拟实例？')
     assert result == QMessageBox.StandardButton.Yes
     assert hub.tasks == {} and not hub._requests
 
 
-def test_classic_policy_uses_native_popup(hub, monkeypatch):
+def test_classic_policy_uses_quick_modal(hub, monkeypatch):
     monkeypatch.setattr('launcher_app.ui.ui_notifications.notifications_enabled', lambda: False)
     calls = []
-    monkeypatch.setattr(QMessageBox, 'information', lambda *args: calls.append(args))
-    task_notice(hub.parent(), '完成', '消息')
+    monkeypatch.setattr('launcher_app.ui.confirmation.modal_choice',
+                        lambda *args, **kwargs: calls.append(args) or (0, False))
+    result = task_notice(hub.parent(), '完成', '消息')
+    assert result == (0, False)
     assert len(calls) == 1 and hub.tasks == {}
+
+@pytest.mark.parametrize("method", ["escape", "close", "reject", "accept"])
+def test_quick_modal_result(qtbot, method):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QWidget
+    from launcher_app.ui.confirmation import modal_question
+    owner = QWidget()
+    qtbot.addWidget(owner)
+    owner.show()
+
+    selected = []
+    def respond():
+        dialog = QApplication.modalWindow()
+        dialog.content.chosen.connect(selected.append)
+        QTimer.singleShot(2000, dialog, dialog.close)
+        assert QTest.qWaitForWindowActive(dialog)
+        if method == "escape":
+            QTest.keyClick(dialog, Qt.Key_Escape)
+        elif method == "close":
+            dialog.close()
+        elif method == "reject":
+            QTest.keyClick(dialog, Qt.Key_Return)
+        else:
+            dialog.content.choose(0)
+
+    QTimer.singleShot(0, respond)
+    button = QMessageBox.StandardButton
+    result = modal_question(owner, "确认", "测试", button.Yes | button.No, button.No)
+    assert result == (button.Yes if method == "accept" else button.No)
+    assert selected == ({"reject": [1], "accept": [0]}.get(method, []))
+
+def test_local_escape_and_owner_hide_cancel(hub, qtbot):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QWidget
+    owner = hub.parent()
+    def escape():
+        card = owner.findChild(QWidget, "local_action_confirmation")
+        qtbot.keyClick(card, Qt.Key_Escape)
+    QTimer.singleShot(0, escape)
+    assert action_question(owner, "删除", "继续？") == QMessageBox.No
+    QTimer.singleShot(0, owner.hide)
+    assert action_question(owner, "删除", "继续？") == QMessageBox.No

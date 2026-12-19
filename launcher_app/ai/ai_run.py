@@ -12,7 +12,7 @@ from launcher_app.core.log_privacy import redact
 from paths import data_dir
 
 
-def compact_history(messages, budget):
+def compact_history(messages, budget, *, keep_reasoning=False):
     """Reduce bulky observations without dropping requests or tool-call pairs.
 
     This is an excerpt, not a semantic summary. Keep all mutation arguments and
@@ -44,9 +44,10 @@ def compact_history(messages, budget):
         elif name in ('snapshot_instance', 'restore_instance_snapshot', 'set_mod_enabled',
                       'replace_mod_version'):
             protected.add(index)  # Retain exact recovery locations and mutation outcomes.
-    for message in working:
-        for field in ('reasoning_content', 'reasoning', 'reasoning_details'):
-            message.pop(field, None)
+    if not keep_reasoning:
+        for message in working:
+            for field in ('reasoning_content', 'reasoning', 'reasoning_details'):
+                message.pop(field, None)
     for limit in (4000, 1200, 300):
         if len(json.dumps(working, ensure_ascii=False)) <= budget:
             break
@@ -141,7 +142,9 @@ def run(messages, settings, tools, executor, max_rounds=None, on_tool=None,
         while True:
             reason = boundary()
             if not reason and len(json.dumps(working, ensure_ascii=False)) > context_chars * 0.8:
-                compacted = compact_history(working, int(context_chars * 0.65))
+                from launcher_app.ai.reasoning import capability
+                compacted = compact_history(working, int(context_chars * 0.65),
+                                            keep_reasoning=bool(tools) and capability(settings)[0] == 'deepseek')
                 if compacted != working:
                     log.write('context_checkpoint', messages=working)
                     log.write('context_compacted',
@@ -155,12 +158,8 @@ def run(messages, settings, tools, executor, max_rounds=None, on_tool=None,
             body = {'model': settings['ai_model'],
                     'messages': recovery_request_messages(working, empty_responses),
                     'max_tokens': response_tokens}
-            if empty_responses:
-                # DeepSeek thinking mode is enabled by default. Increasing max_tokens after
-                # a reasoning-only truncation merely gives it more private reasoning space;
-                # the real run observed 15k -> 29k -> 57k reasoning characters and no
-                # visible content. Recovery must switch thinking off for this one request.
-                body['thinking'] = {'type': 'disabled'}
+            from launcher_app.ai.reasoning import apply_reasoning
+            apply_reasoning(body, settings, recovering=bool(empty_responses))
             if tools:
                 body['tools'] = tools
             headers = {'Content-Type': 'application/json'}

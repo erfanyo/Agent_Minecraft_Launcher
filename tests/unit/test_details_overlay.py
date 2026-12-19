@@ -1,7 +1,7 @@
 """The shared detail tab follows the selected client or server instance."""
 import unittest
 
-from PySide6.QtWidgets import QApplication, QStackedWidget, QTabWidget, QWidget
+from PySide6.QtWidgets import QApplication, QTabWidget, QWidget
 
 _app = QApplication.instance() or QApplication([])
 
@@ -36,6 +36,7 @@ class _Home:
 
 
 class _Host:
+    _leave_mode_for_details = MainWindow._leave_mode_for_details
     _sync_details_tab = MainWindow._sync_details_tab
     _show_instance_details = MainWindow._show_instance_details
     _show_server_details = MainWindow._show_server_details
@@ -43,14 +44,13 @@ class _Host:
     def __init__(self):
         self.main_tabs = QTabWidget()
         self.main_tabs.addTab(QWidget(), t("MY_INSTANCES"))
-        self.details_stack = QStackedWidget()
-        self.details_placeholder = _Content()
-        self.details_placeholder.setText = lambda text: setattr(self, "placeholder_text", text)
+        from launcher_app.ui.workspace.quick_surface import QuickSurface
+        self.details_placeholder = QuickSurface("DetailsEmpty.qml", {})
         self.instance_details = _Content()
         self.server_details = _Content()
-        for widget in (self.details_placeholder, self.instance_details, self.server_details):
-            self.details_stack.addWidget(widget)
-        self._details_tab_idx = self.main_tabs.addTab(self.details_stack, t("INSTANCE_DETAILS"))
+        self.detail_pages = (self.instance_details, self.server_details, self.details_placeholder)
+        for page in self.detail_pages:
+            self.main_tabs.addTab(page, "")
         self.home_panel = _Home()
 
     def close(self):
@@ -63,28 +63,31 @@ class DetailsTabTests(unittest.TestCase):
         self.host = _Host()
         self.addCleanup(self.host.close)
 
-    def test_instance_and_server_share_one_tab(self):
+    def test_client_and_server_open_as_workspace_pages(self):
         instance = {"id": "client"}
         server = {"id": "server"}
         self.host._show_instance_details(instance)
-        self.assertIs(self.host.main_tabs.currentWidget(), self.host.details_stack)
-        self.assertIs(self.host.details_stack.currentWidget(), self.host.instance_details)
+        self.assertIs(self.host.main_tabs.currentWidget(), self.host.instance_details)
         self.assertIs(self.host.instance_details.payload, instance)
         self.host._show_server_details(server)
-        self.assertEqual(self.host.main_tabs.count(), 2)
-        self.assertIs(self.host.details_stack.currentWidget(), self.host.server_details)
+        self.assertIs(self.host.main_tabs.currentWidget(), self.host.server_details)
         self.assertIs(self.host.server_details.payload, server)
-        self.assertEqual(self.host.main_tabs.tabText(self.host._details_tab_idx), "服务端详情")
+
+    def test_updating_details_in_background_keeps_current_page(self):
+        home = self.host.main_tabs.currentWidget()
+        self.host._show_server_details({"id": "server"}, switch=False)
+        self.assertIs(self.host.main_tabs.currentWidget(), home)
+        self.assertEqual(self.host.server_details.payload, {"id": "server"})
 
     def test_empty_selection_shows_help_in_shared_tab(self):
         self.host._sync_details_tab()
-        self.assertIs(self.host.details_stack.currentWidget(), self.host.details_placeholder)
-        self.assertIn("实例", self.host.placeholder_text)
+        self.assertIs(self.host.main_tabs.currentWidget(), self.host.details_placeholder)
+        self.assertIn("实例", self.host.details_placeholder.rootObject().property("message"))
         self.host.home_panel._server_mode = True
         self.host.home_panel.server = None
         self.host._sync_details_tab()
-        self.assertIs(self.host.details_stack.currentWidget(), self.host.details_placeholder)
-        self.assertIn("服务端", self.host.placeholder_text)
+        self.assertIs(self.host.main_tabs.currentWidget(), self.host.details_placeholder)
+        self.assertIn("服务端", self.host.details_placeholder.rootObject().property("message"))
 
 
 if __name__ == "__main__":

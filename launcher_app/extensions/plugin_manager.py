@@ -31,7 +31,10 @@ import os
 
 # 对外插件契约从 1 开始独立版本化。启动器内部可以继续演进，插件只需面对这里
 # 明确列出的接口；不再靠“能 import 到什么就用什么”。
-PLUGIN_API_VERSION = 1
+# 2.0: 新插件规范（QML-only 页面）；过渡期仍接受只注册 QML 页面的 API 1 插件，
+# 但不再接受任何 QWidget 页面工厂。
+PLUGIN_API_VERSION = 2
+SUPPORTED_PLUGIN_API_VERSIONS = (2, 1)
 
 # plugins 目录(启动器私有数据,不进 git;模板/示例可放仓库根 plugins_templates)
 PLUGIN_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "plugins")
@@ -125,9 +128,9 @@ class PluginAPI:
         Optional provider() returns a string describing current state. Never perform
         network requests, writes or actions here. Binding does not register tools.
         """
-        from PySide6.QtWidgets import QWidget
-        if not isinstance(widget, QWidget):
-            raise TypeError("图钉目标必须是 QWidget")
+        from PySide6.QtCore import QObject
+        if not isinstance(widget, QObject):
+            raise TypeError("图钉目标必须是 QObject")
         if not all(isinstance(value, str) and value.strip() for value in (context_id, name, description)):
             raise ValueError("图钉需要非空的 ID、名称和说明")
         if provider is not None and not callable(provider):
@@ -146,9 +149,25 @@ class PluginAPI:
         """Disallow pin capture for a sensitive widget and all of its children."""
         widget.setProperty("ai_pin_sensitive", True)
 
+    @staticmethod
+    def qml_page(source, setup=None):
+        from launcher_app.extensions.qml_page import QmlPage
+        if not isinstance(source, str) or not source.strip() or (setup is not None and not callable(setup)):
+            raise ValueError("qml_page 需要 QML 源码，可附一个初始化函数")
+        return QmlPage(source, setup)
+
+    def _page_builder(self, page):
+        from launcher_app.extensions.qml_page import QmlPage, QmlPageBuilder
+        if isinstance(page, QmlPage):
+            return QmlPageBuilder(page)
+        if getattr(self, '_external_pages', False):
+            raise ValueError("插件页面须用 api.qml_page(source, setup) 注册")
+        return page
+
     def register_settings_page(self, build_fn):
-        """为插件注册一个【独立设置页】(build_fn() 返回 QWidget)。
+        """为插件注册一个【独立设置页】(外部页面使用 api.qml_page(source, setup))。
         设置左菜单会为它单开一行(按插件名)。"""
+        build_fn = self._page_builder(build_fn)
         _PLUGIN_META.setdefault(self.plugin_id, {})
         _PLUGIN_META[self.plugin_id]["settings_build_fn"] = build_fn
 
@@ -156,6 +175,9 @@ class PluginAPI:
         """语言包:用 {"原文": "替换文本"} 覆盖启动器所有文本(第三方/玩梗语言)。
         注册进 i18n;若当前语言(id 未指定)则立即可选。"""
         LANGUAGE_PACKS[pack_id] = {"name": name, "pack": dict(pack or {}), "lang": lang}
+        if getattr(self, "_external_pages", False):
+            self._pending_packs.append(pack_id)
+            return
         try:
             import launcher_app.core.i18n as i18n
             i18n.register_pack(pack_id, name, pack, lang)
@@ -163,8 +185,9 @@ class PluginAPI:
             pass
 
     def register_main_tab(self, label: str, build_fn):
-        """注册一个【主标签页】(与 下载新资源/联机/设置 平级)。build_fn() 返回 QWidget。
+        """注册一个【主标签页】(与 下载新资源/联机/设置 平级)。外部页面使用 api.qml_page(source, setup)。
         MainWindow 构建时会把启用的插件标签页 addTab 到主标签栏。"""
+        build_fn = self._page_builder(build_fn)
         if not isinstance(label, str) or not label.strip() or not callable(build_fn):
             raise ValueError("主标签页需要非空标题和可调用的 build_fn")
         if any(old_label == label for old_label, _ in MAIN_TABS):
@@ -174,13 +197,14 @@ class PluginAPI:
     def register_instance_section(self, label: str, build_fn, *, watch_mods=()):
         """注册一个【实例详情分区】:出现在实例详情左侧菜单里(和 Mod/光影包 同级)。
 
-        ``build_fn(ctx)`` 收到一个 :class:`InstanceSectionContext`,里面有实例目录、
-        游戏目录、``ctx.has_mod(...)`` 与 ``ctx.open_dir(...)``;它返回 QWidget。
+        ``setup(root, ctx)`` 收到页面根对象和一个 :class:`InstanceSectionContext`,里面有实例目录、
+        游戏目录、``ctx.has_mod(...)`` 与 ``ctx.open_dir(...)``。
         插件不该去够启动器内部对象,所以这里只给这个明确的小接口。
 
         ``watch_mods`` = mod 关键字;只有当实例真的装了其中之一时,这个分区才会
         出现(与模块级 ``WATCH_MODS`` 同口径,通常直接传它)。留空则总是出现。
         """
+        build_fn = self._page_builder(build_fn)
         if not isinstance(label, str) or not label.strip() or not callable(build_fn):
             raise ValueError("实例详情分区需要非空标题和可调用的 build_fn")
         keys = watch_mods
@@ -193,6 +217,7 @@ class PluginAPI:
 
     def register_center_page(self, center: str, page_id: str, label: str, build_fn):
         """Register a lazy sidebar page. Currently supported center: online."""
+        build_fn = self._page_builder(build_fn)
         if center != 'online':
             raise ValueError('当前支持的中心为 online')
         if not all(isinstance(s, str) and s.strip() for s in (page_id, label)) or not callable(build_fn):
@@ -424,8 +449,8 @@ def validate_plugin_code(code: str) -> tuple:
             except (ValueError, TypeError):
                 pass
             break
-    if declared_version != PLUGIN_API_VERSION:
-        return False, {"error": f"需要声明 PLUGIN_API_VERSION = {PLUGIN_API_VERSION}"}
+    if declared_version not in SUPPORTED_PLUGIN_API_VERSIONS:
+        return False, {"error": f"需要声明 PLUGIN_API_VERSION = {PLUGIN_API_VERSION}（过渡期允许 1）"}
     return True, {"name": None}
 
 
@@ -724,22 +749,45 @@ def load_plugin(name: str, path: str, disabled: set, settings: dict | None = Non
         LOAD_REPORTS[name] = {"state": "error", "message": "缺少 register(api) 入口"}
         return False
     api_version = getattr(mod, "PLUGIN_API_VERSION", 0)
-    if api_version != PLUGIN_API_VERSION:
+    if api_version not in SUPPORTED_PLUGIN_API_VERSIONS:
         LOAD_REPORTS[name] = {
             "state": "error",
-            "message": f"插件 API 版本不兼容:需要 {PLUGIN_API_VERSION}，插件声明 {api_version or '未声明'}",
+            "message": f"插件 API 版本不兼容:需要 {PLUGIN_API_VERSION}（过渡期允许仅含 QML 页面的 1），插件声明 {api_version or '未声明'}",
         }
         return False
+    # Registration is synchronous. Roll back earlier declarations if a later
+    # page fails validation, including tools which would otherwise remain live.
+    tables = (TOOLS, TOOL_POLICIES, LANGUAGE_PACKS)
+    snapshots = [table.copy() for table in tables]
+    lists = (SKILLS, MAIN_TABS, INSTANCE_SECTIONS)
+    lengths = [len(items) for items in lists]
+    center_lengths = {key: len(rows) for key, rows in CENTER_PAGES.items()}
+    old_meta = _PLUGIN_META.get(name)
+    meta_snapshot = old_meta.copy() if old_meta is not None else None
     try:
-        mod.register(build_api(name, settings))
+        api = build_api(name, settings)
+        api._external_pages = True
+        api._pending_packs = []
+        mod.register(api)
+        from launcher_app.core.i18n import register_pack
+        for pack_id in api._pending_packs:
+            entry = LANGUAGE_PACKS[pack_id]
+            register_pack(pack_id, entry["name"], entry["pack"], entry["lang"])
         LOAD_REPORTS[name] = {"state": "loaded", "message": "已加载"}
         return True
     except Exception as e:
         LOAD_REPORTS[name] = {"state": "error", "message": f"注册失败:{type(e).__name__}: {e}"}
+        for table, previous in zip(tables, snapshots):
+            table.clear()
+            table.update(previous)
+        for items, length in zip(lists, lengths):
+            del items[length:]
         for center, pages in CENTER_PAGES.items():
-            CENTER_PAGES[center] = [row for row in pages if row[0] != name]
-        # 注册到一半失败的插件,已登记的分区也要撤掉,避免留下半成品页
-        INSTANCE_SECTIONS[:] = [row for row in INSTANCE_SECTIONS if row[0] != name]
+            del pages[center_lengths.get(center, 0):]
+        if meta_snapshot is None:
+            _PLUGIN_META.pop(name, None)
+        else:
+            _PLUGIN_META[name] = meta_snapshot
         return False
 
 

@@ -1,50 +1,16 @@
 # -*- coding: utf-8 -*-
-"""系统通知(os_platform 模块)。
+"""系统通知接口（保留 API，不再依赖 QtWidgets 托盘图标）。
 
-统一"发一条系统通知"的入口——之前散落/未收口。优先用 Qt 托盘
-(QSystemTrayIcon.showMessage,跨平台),Qt 不可用或失败时静默降级(不抛异常)。
-
-注意:QSystemTrayIcon 需要持有引用直到消息显示,否则会被 GC。本模块模块级缓存一个图标,避免被回收。
+旧实现用 QSystemTrayIcon.showMessage，但 QSystemTrayIcon 属于 QtWidgets，
+会把整个 Qt Widgets 栈拉进 QGuiApplication 启动路径。当前启动器内没有生产
+调用方，因此保留 notify() 接口并安全降级为 False，避免无意义地加载托盘。
 """
 from __future__ import annotations
 
-# 延迟导入 Qt:import os_platform.notify 不应拉 Qt 图形依赖(Linux 无头缺 libEGL 等会崩)。
-# 只在真正发通知时才 import PySide6。
-
-_TRAY: "QSystemTrayIcon | None" = None  # 模块级持引用,防 GC
-
 
 def notify(title: str, message: str, timeout_ms: int = 4000) -> bool:
-    """发一条系统级通知。成功返回 True;环境不支持(Qt 缺失/无 GUI)返回 False。
+    """发一条系统级通知（当前平台后端已停用，返回 False）。
 
-    - Windows:托盘气泡(需系统托盘可用)
-    - macOS/Linux:同走 Qt 托盘 showMessage(对 macOS 是原生通知,Linux 视桌面环境)
+    调用方本来就必须接受 False（无托盘/无 Qt 环境时静默降级）。
     """
-    try:
-        from PySide6.QtWidgets import QApplication, QSystemTrayIcon
-        if QApplication.instance() is None or not QSystemTrayIcon.isSystemTrayAvailable():
-            return False
-        if _tray() is None:
-            _make_tray()
-        tray = _tray()
-        if tray is None:
-            return False
-        tray.showMessage(title, message,
-                         QSystemTrayIcon.MessageIcon.Information, timeout_ms)
-        return True
-    except Exception:
-        return False
-
-
-def _tray() -> "QSystemTrayIcon | None":
-    return _TRAY
-
-
-def _make_tray() -> None:
-    global _TRAY
-    try:
-        from PySide6.QtGui import QIcon
-        _TRAY = QSystemTrayIcon()
-        _TRAY.setIcon(QIcon())
-    except Exception:
-        _TRAY = None
+    return False

@@ -1,0 +1,1 @@
+"""Minecraft Java skin editor."""

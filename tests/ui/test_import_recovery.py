@@ -23,7 +23,13 @@ def test_closed_tab_and_unrelated_success_cannot_clear_x(hub, tmp_path):
     unrelated = hub.begin_task('other')
     hub.finish_task(unrelated)
     assert hub.ball._persistent_failure
-    controller.ignore(key)
+    hub.show_task(key)
+    page = hub.tasks[key].page
+    assert page.property('location') == str(instance)
+    controller.status(key, '缺少 <example>.jar')
+    assert page.property('status') == '缺少 <example>.jar'
+    page.ignore.emit()
+    assert not page.property('actionable')
     assert not hub.ball._persistent_failure
     assert (instance.parent/'_imports'/'Pack.json').exists()
     assert pending(tmp_path) == []

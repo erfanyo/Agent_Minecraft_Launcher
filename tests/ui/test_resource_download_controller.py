@@ -39,3 +39,22 @@ def test_skip_dependencies_is_an_explicit_job_input(qtbot):
         controller.download({'slug':'one'},None,{},'target','mods')
         workers[0](Mock(),Mock())
         assert job.run.call_args.kwargs=={'dependencies':(), 'skipped_dependencies':True}
+
+
+def test_dependency_prompt_uses_parent_inline_choice(qtbot):
+    parent=QWidget();qtbot.addWidget(parent)
+    asked=[]
+    parent._prompt_system_choice=lambda prompt,options,callback: (asked.append((prompt,options,callback)) or True)
+    submit=Mock()
+    controller=ResourceDownloadController(parent=parent,submit=submit,show_status=Mock(),game_root=lambda:'games')
+    with patch('launcher_app.ui.resource_download_controller.ResourceDownloadJob') as factory, \
+         patch('launcher_app.ui.resource_download_controller.task_choice') as choice:
+        factory.return_value.dependency_review.return_value=DependencyReview(missing=({'title':'Dependency'},))
+        controller.download({'slug':'one'},None,{},'target','mods')
+        choice.assert_not_called();submit.assert_not_called()
+        assert len(asked)==1
+        prompt,options,callback=asked[0]
+        assert 'Dependency' in prompt
+        assert [key for key,_ in options]==['install','skip']
+        callback('skip')
+    submit.assert_called_once()

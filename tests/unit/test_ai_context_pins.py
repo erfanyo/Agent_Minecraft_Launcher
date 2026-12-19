@@ -13,7 +13,8 @@ class PinsTest(unittest.TestCase):
     def setUp(self):
         self.dock = QWidget()
         self.dock.settings = {"api_key": "example-secret-value"}
-        self.pins = ContextPins(self.dock)
+        from launcher_app.ai.chat_view import ChatView
+        self.pins = ContextPins(self.dock, ChatView(self.dock))
         self.target = QWidget()
         self.data = {"id": "instance/mod.jar", "name": "mod.jar", "content": "example-secret-value"}
         self.pins._target = lambda pos: (self.target, lambda p: dict(self.data))
@@ -43,7 +44,7 @@ class PinsTest(unittest.TestCase):
             self.data["id"] = str(i)
             self.pins.capture(QPoint())
         self.assertEqual(8, len(self.pins.records))
-        self.assertIn("最多", self.pins.hint.text())
+        self.assertIn("最多", self.pins.panel.property("hint"))
 
     def test_cancel_and_empty(self):
         self.pins.active = True
@@ -80,14 +81,14 @@ class PinsTest(unittest.TestCase):
         self.target.show()
         label.show()
         self.app.processEvents()
-        with patch('launcher_app.ai.ai_context_pins.QApplication.widgetAt', return_value=label):
+        with patch('launcher_app.ai.ai_context_pins._widget_at', return_value=label):
             widget, provider = ContextPins._target(self.pins, QPoint())
             self.assertEqual(provider(QPoint())['content'], '这段说明')
             self.target.setProperty('ai_pin_sensitive', True)
             self.assertEqual((None, None), ContextPins._target(self.pins, QPoint()))
         self.target.setProperty('ai_pin_sensitive', False)
         edit = QLineEdit('private', self.target)
-        with patch('launcher_app.ai.ai_context_pins.QApplication.widgetAt', return_value=edit):
+        with patch('launcher_app.ai.ai_context_pins._widget_at', return_value=edit):
             self.assertEqual((None, None), ContextPins._target(self.pins, QPoint()))
 
     def test_plugin_context_contract(self):
@@ -108,6 +109,10 @@ class PinsTest(unittest.TestCase):
         from launcher_app.ai.ai_context_pins import DragPin
         from launcher_app.ui.ui_anim import set_animations_enabled
         ghost = self.pins.drag_pin
+        from PySide6.QtCore import QObject
+        from launcher_app.ui.workspace.quick_surface import QuickSurface
+        self.assertIsInstance(ghost, QuickSurface)
+        self.assertIsNotNone(ghost.rootObject().findChild(QObject, "pinCanvas"))
         set_animations_enabled(False)
         try:
             ghost.follow(QPoint(30, 40))
@@ -154,7 +159,7 @@ class PinsTest(unittest.TestCase):
         self.dock.show()
         button.show()
         self.app.processEvents()
-        with patch('launcher_app.ai.ai_context_pins.QApplication.widgetAt', return_value=button):
+        with patch('launcher_app.ai.ai_context_pins._widget_at', return_value=button):
             _, provider = ContextPins._target(self.pins, QPoint())
             self.assertEqual('权限设置', provider(QPoint())['content'])
         tabs = QTabBar(self.target)
@@ -163,23 +168,25 @@ class PinsTest(unittest.TestCase):
         tabs.show()
         self.app.processEvents()
         pos = tabs.mapToGlobal(tabs.tabRect(0).center())
-        with patch('launcher_app.ai.ai_context_pins.QApplication.widgetAt', return_value=tabs):
+        with patch('launcher_app.ai.ai_context_pins._widget_at', return_value=tabs):
             _, provider = ContextPins._target(self.pins, pos)
             self.assertEqual('实例（共 3 个）', provider(pos)['content'])
             self.assertEqual(tabs.tabRect(0).size(), target_rect(tabs, pos).size())
 
     def test_click_marker_removes_record(self):
+        from launcher_app.ai.ai_context_pins import PinMarker
         self.pins.capture(QPoint())
         data = self.pins.records[0][0]
         marker = self.pins.markers[data['id']]()
-        self.assertIsNotNone(marker)
+        self.assertIsInstance(marker, PinMarker)
         marker.click()
         self.assertEqual([], self.pins.records)
         self.assertEqual({}, self.pins.markers)
 
     def test_tab_highlight_does_not_cover_hit_testing(self):
         from PySide6.QtWidgets import QTabBar, QApplication
-        from launcher_app.ai.ai_context_pins import target_rect
+        from launcher_app.ai.ai_context_pins import PinHighlight, target_rect
+        self.assertIsInstance(self.pins.band, PinHighlight)
         tabs = QTabBar(self.target)
         tabs.addTab('实例（共 3 个）')
         self.target.resize(350, 100)
@@ -198,7 +205,7 @@ class PinsTest(unittest.TestCase):
         from types import SimpleNamespace
         from PySide6.QtWidgets import QListWidget, QListWidgetItem
         from PySide6.QtCore import Qt
-        from launcher_app.ui.version_home import VersionHome
+        from launcher_app.ui.version_home import VersionHomeController as VersionHome
         widget = QListWidget(self.target)
         widget.resize(300, 200)
         for name in ('first', 'second'):
@@ -219,7 +226,7 @@ class PinsTest(unittest.TestCase):
                          widget.viewport().mapToGlobal(QPoint(10, 180))))
 
     def test_download_instance_snapshot(self):
-        from launcher_app.ui.resource_center import ResourceBrowser
+        from tests.unit.legacy_resource_browser import ResourceBrowser
         inst = {'id': 'pack', 'name': '测试整合包', 'base': '1.21.1', 'loader': 'neoforge'}
         data = ResourceBrowser._instance_pin_snapshot(inst)
         inst['id'] = 'other'
@@ -231,34 +238,20 @@ class PinsTest(unittest.TestCase):
         self.assertEqual(data['id'], data['directory'])
 
     def test_download_version_and_sections(self):
-        from types import SimpleNamespace
-        from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItem, QListWidget
-        from PySide6.QtCore import Qt
         from launcher_app.resources.download_tab import DownloadTab
-        from launcher_app.ai.ai_context_pins import target_rect
-        tree = QTreeWidget(self.target)
-        tree.resize(300, 180)
-        item = QTreeWidgetItem(['1.20.1'])
-        item.setData(0, Qt.ItemDataRole.UserRole, {'id': '1.20.1', 'type': 'release'})
-        tree.addTopLevelItem(item)
-        self.target.show()
-        tree.show()
+        tab = DownloadTab(auto_load_versions=False)
+        tab.resize(880, 500)
+        tab._fill_tree({'versions': [dict(id='1.20.1', type='release', releaseTime='2024-01-01')]})
+        tab.show()
         self.app.processEvents()
-        pos = tree.viewport().mapToGlobal(tree.visualItemRect(item).center())
-        data = DownloadTab._pin_version(SimpleNamespace(version_tree=tree), pos)
-        self.assertEqual('MC 1.20.1 版', data['content'])
-        self.assertFalse(target_rect(tree, pos).isEmpty())
-        item.setData(0, Qt.ItemDataRole.UserRole, {'__major__': '1.20', 'recommended': '1.20.1'})
-        self.assertIn('未指定具体版本', DownloadTab._pin_version(SimpleNamespace(version_tree=tree), pos)['content'])
-        menu = QListWidget(self.target)
-        menu.addItems(['游戏版本', '加载器', '光影 Mod', '优化 Mod'])
-        menu.resize(300, 180)
-        menu.show()
-        self.app.processEvents()
-        for i in range(4):
-            point = menu.viewport().mapToGlobal(menu.visualItemRect(menu.item(i)).center())
-            result = DownloadTab._pin_section(SimpleNamespace(menu=menu, mc='1.20.1'), point)
-            self.assertEqual('下载实例 · ' + menu.item(i).text(), result['name'])
+        for name, expected in [('1.20.1', 'MC 1.20.1 版'), ('1.20.xx', '未指定具体版本')]:
+            point = tab.mapToGlobal(tab.guide_rect(name).center())
+            self.assertIn(expected, tab.ai_pin_provider(point)['content'])
+        for i, title in enumerate(tab.step_titles):
+            rect = tab.menu.mapRectToScene(tab.menu.boundsFor(i))
+            point = tab.mapToGlobal(rect.center().toPoint())
+            self.assertEqual('下载实例 · ' + title, tab.ai_pin_provider(point)['name'])
+        tab.close()
 
 
 if __name__ == "__main__":

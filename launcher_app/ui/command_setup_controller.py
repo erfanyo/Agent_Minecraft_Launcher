@@ -1,6 +1,6 @@
 """Command-bridge setup dialogs and task wiring, independent of MainWindow."""
+from launcher_app.ui.dialog_buttons import StandardButton
 import os
-from PySide6.QtWidgets import QMessageBox
 from launcher_app.core.i18n import t
 from launcher_app.core.background_tasks import BackgroundTask
 from launcher_app.ui.ui_notifications import inline_notice, inline_warning, action_question
@@ -49,6 +49,19 @@ class CommandSetupController:
         task.finished.connect(self.clear_status)
         task.start()
 
+    def _confirm_setup(self, inst, message, action):
+        """共享首页优先展开内联确认；没有首页场景的旧宿主仍弹确认框。"""
+        title = t('一键配置 · {v0}').format(v0=(inst['id']))
+        ask_inline = getattr(self.parent, "_confirm_command_setup", None)
+        if callable(ask_inline) and ask_inline(f"{title}\n\n{message}", action):
+            return
+        ret = action_question(
+            self.parent, title, message,
+            StandardButton.Yes | StandardButton.No,
+            StandardButton.Yes)
+        if ret == StandardButton.Yes:
+            action()
+
 
     def _on_bridge_status_ready(self, inst, payload):
         """bridge-mod 状态检测完成(信号已回到 UI 线程)→ 弹确认框并决定是否安装。"""
@@ -59,18 +72,16 @@ class CommandSetupController:
                                     t("✅ bridge-mod 已就绪且是最新:重进世界即可用本地指令口\n(无需'对局域网开放',指令结果可精确回传)。"))
             return
         if status == "incompatible":
-            ret = action_question(
-                self.parent, t('一键配置 · {v0}').format(v0=(inst['id'])),
-                t('检测到当前 mods 目录中有其他 MC 版本或加载器的 bridge-mod。\n\n将替换为适用于 {v0}+{v1} 的版本吗？').format(v0=(inst['base']), v1=(inst['loader'])), QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes)
-            if ret == QMessageBox.StandardButton.Yes:
-                self._install_bridge_mod(inst)
+            self._confirm_setup(
+                inst,
+                t('检测到当前 mods 目录中有其他 MC 版本或加载器的 bridge-mod。\n\n将替换为适用于 {v0}+{v1} 的版本吗？').format(v0=(inst['base']), v1=(inst['loader'])),
+                lambda: self._install_bridge_mod(inst))
             return
         if status == "outdated":
-            ret = action_question(
-                self.parent, t('一键配置 · {v0}').format(v0=(inst['id'])),
-                t('⚠️ 检测到已装 bridge-mod 但版本较旧({v0}+{v1})。\n\n自动更新到最新版吗?(会覆盖旧的 jar)').format(v0=(inst['base']), v1=(inst['loader'])), QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes)
-            if ret == QMessageBox.StandardButton.Yes:
-                self._install_bridge_mod(inst)
+            self._confirm_setup(
+                inst,
+                t('⚠️ 检测到已装 bridge-mod 但版本较旧({v0}+{v1})。\n\n自动更新到最新版吗?(会覆盖旧的 jar)').format(v0=(inst['base']), v1=(inst['loader'])),
+                lambda: self._install_bridge_mod(inst))
             return
         if info is None:
             # 不兼容:明确提示,并引导走 RCON 临时方案
@@ -78,11 +89,10 @@ class CommandSetupController:
                 self.parent, t('一键配置 · {v0}').format(v0=(inst['id'])),
                 t('💡 bridge-mod 暂不兼容 {v0}+{v1}(版本表/自动发现都没有这个组合)。\n\n可以改用临时方案 RCON:功能略弱(指令结果不精确),但覆盖更多版本。\n要换 RCON 的话,点菜单里的「一键配置 RCON」。').format(v0=(inst['base']), v1=(inst['loader'])))
             return
-        ret = action_question(self.parent, t('一键配置 · {v0}').format(v0=(inst['id'])),
-                                   t('未安装 bridge-mod(本地指令口,推荐)。\n\n检测到 {v0}+{v1} 可用的 bridge-mod v{v2},自动下载安装吗?').format(v0=(inst['base']), v1=(inst['loader']), v2=(info['version'])), QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes)
-        if ret != QMessageBox.StandardButton.Yes:
-            return
-        self._install_bridge_mod(inst)
+        self._confirm_setup(
+            inst,
+            t('未安装 bridge-mod(本地指令口,推荐)。\n\n检测到 {v0}+{v1} 可用的 bridge-mod v{v2},自动下载安装吗?').format(v0=(inst['base']), v1=(inst['loader']), v2=(info['version'])),
+            lambda: self._install_bridge_mod(inst))
 
     def _one_click_rcon_for(self, inst):
         """一键配置 RCON(临时方案):需要 Lan Server Properties + 进世界后手动对局域网开放"""
@@ -100,12 +110,10 @@ class CommandSetupController:
                     self.parent, t('一键配置 · {v0}').format(v0=(inst['id'])),
                     t('该实例没有加载器(原版),而 Lan Server Properties 需要加载器。\n先给这个实例装个加载器再回来。'))
                 return
-            ret = action_question(
-                self.parent, t('一键配置 · {v0}').format(v0=(inst['id'])),
-                t("临时方案需要 Lan Server Properties mod\n(自动开 RCON,但每次进世界需手动'对局域网开放')。\n\n是否自动从 Modrinth 下载并安装?"), QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes)
-            if ret != QMessageBox.StandardButton.Yes:
-                return
-            self._install_lan_server_properties(inst)
+            self._confirm_setup(
+                inst,
+                t("临时方案需要 Lan Server Properties mod\n(自动开 RCON,但每次进世界需手动'对局域网开放')。\n\n是否自动从 Modrinth 下载并安装?"),
+                lambda: self._install_lan_server_properties(inst))
             return
         msg = ensure_rcon_config(inst_dir)
         if "\n" in msg:
@@ -113,23 +121,36 @@ class CommandSetupController:
         else:
             self.show_status(msg)
 
-    def _add_online_mod_menu_items(self, menu, inst):
-        """在实例右键菜单加「一键配置 <联机mod>」项——仅当该实例版本+加载器支持时才显示。"""
+    def _online_mod_menu_entries(self, inst):
+        """Return supported online-mod commands as UI-neutral QML menu data."""
         import launcher_app.runtime.online_mods as lan_tools
         gv = inst.get("base")
         loader = inst.get("loader") or ""
         if loader not in ("fabric", "forge", "neoforge"):
-            return
+            return []
+        entries = []
         for slug, name in lan_tools.ONLINE_MODS.items():
             try:
-                ok = lan_tools.mod_supported(slug, gv, loader)
+                supported = lan_tools.mod_supported(slug, gv, loader)
             except Exception:
                 continue
-            if ok:
-                it = menu.addAction(
-                    t('一键配置 {v0}…').format(v0=(name)),
-                    lambda _c=False, s=slug: self._one_click_online_mod_for(inst, s))
-                it.setToolTip(t('{v0}:{v1}+{v2} 可用,自动下载安装').format(v0=(name), v1=(gv), v2=(loader)))
+            if supported:
+                entries.append({
+                    "kind": "command",
+                    "key": slug,
+                    "label": t('一键配置 {v0}…').format(v0=(name)),
+                    "hint": t('{v0}:{v1}+{v2} 可用,自动下载安装').format(
+                        v0=(name), v1=(gv), v2=(loader)),
+                })
+        return entries
+
+    def _add_online_mod_menu_items(self, menu, inst):
+        """Compatibility adapter for external callers still supplying a menu object."""
+        for entry in self._online_mod_menu_entries(inst):
+            item = menu.addAction(
+                entry["label"],
+                lambda _c=False, key=entry["key"]: self._one_click_online_mod_for(inst, key))
+            item.setToolTip(entry["hint"])
 
     def _one_click_online_mod_for(self, inst, slug: str):
         """一键配置联机 mod(Essential / e4mc):按版本+加载器判断是否支持,支持才装。
@@ -153,16 +174,14 @@ class CommandSetupController:
         mods_dir = os.path.join(inst_dir, "mods")
         has = any(name and (slug in f.lower() or name.split("(")[0].strip().lower() in f.lower())
                   for f in os.listdir(mods_dir) if f.endswith(".jar")) if os.path.isdir(mods_dir) else False
-        ret = action_question(
-            self.parent, t('一键配置 · {v0}').format(v0=(inst['id'])),
-            (t('✅ {v0} 支持 {v1}+{v2}。\n\n{v3}').format(v0=(name), v1=(gv), v2=(loader), v3=('已检测到,重装/更新吗?' if has else '自动从 Modrinth 下载并安装到该实例吗?'))),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes)
-        if ret != QMessageBox.StandardButton.Yes:
-            return
-        self.show_status(f"正在为 {inst['id']} 安装 {name}…")
-
         from functools import partial
-        self.submit(partial(self._request(inst).install_online, slug))
+        def install():
+            self.show_status(f"正在为 {inst['id']} 安装 {name}…")
+            self.submit(partial(self._request(inst).install_online, slug))
+        self._confirm_setup(
+            inst,
+            (t('✅ {v0} 支持 {v1}+{v2}。\n\n{v3}').format(v0=(name), v1=(gv), v2=(loader), v3=('已检测到,重装/更新吗?' if has else '自动从 Modrinth 下载并安装到该实例吗?'))),
+            install)
 
 
     def _one_click_config_for(self, inst):

@@ -25,17 +25,14 @@ def packaged_file_errors() -> list[str]:
         os.path.join("icons", "server_cabinet_dark.png"),
         os.path.join("icons", "server_cabinet_light.png"),
         "THIRD_PARTY_NOTICES.md",
-        os.path.join("runtime", "llama-cpp",
-                     "llama-server.exe" if sys.platform == "win32" else "llama-server"),
     ]
-    if sys.platform == "win32":
-        required.extend([
-            os.path.join("runtime", "llama-cpp", "llama-server-impl.dll"),
-            os.path.join("runtime", "llama-cpp", "llama.dll"),
-            os.path.join("runtime", "llama-cpp", "ggml.dll"),
-        ])
     errors = [f"packaged file missing: {relative}" for relative in required
               if not os.path.isfile(os.path.join(bundle, relative))]
+    optional_llama = os.path.join(
+        bundle, "runtime", "llama-cpp",
+        "llama-server.exe" if sys.platform == "win32" else "llama-server")
+    if os.path.isfile(optional_llama):
+        errors.append("llama.cpp must be installed from the optional runtime pack, not bundled")
     bridge_dir = os.path.join(bundle, "bridge-mod")
     bridge_jars = [] if not os.path.isdir(bridge_dir) else [
         name for name in os.listdir(bridge_dir)

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       include_local_ai:
-        description: Also build the bundled local AI ZIP
+        description: Also build the optional llama.cpp + model runtime ZIP
         type: boolean
         default: false
 
@@ -136,7 +136,7 @@ jobs:
           retention-days: 14
           path: |
             dist/AgentMinecraftLauncher.exe
-            dist/AgentMinecraftLauncher-Windows-LocalAI.zip
+            dist/AgentMinecraftLauncher-Windows-LocalAI-Runtime.zip
             dist/SHA256SUMS.txt
             THIRD_PARTY_NOTICES.md
 

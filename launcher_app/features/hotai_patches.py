@@ -13,8 +13,8 @@ WATCH_MODS = ("hotai",)
 
 def register(api):
     def build(ctx):
-        from launcher_app.ui.pack_folder_ui import PackFolderPanel
-        return PackFolderPanel(
+        from launcher_app.ui.pack_folder_ui import pack_folder_scene
+        return pack_folder_scene(
             os.path.join(ctx.instance_dir, 'hotai'),
             title='Hotai 补丁',
             exts=('.badiff',),

@@ -9,7 +9,7 @@ import os
 import tempfile
 import unittest
 
-from PySide6.QtWidgets import QApplication, QLineEdit, QSpinBox
+from PySide6.QtWidgets import QApplication
 
 _app = QApplication.instance() or QApplication([])
 
@@ -40,7 +40,7 @@ class RuntimePageTests(unittest.TestCase):
         view.set_server(record)
         labels = view.shell.menu.items()
         view.shell.switch_to(labels.index('运行配置'))
-        return view
+        return view.shell.stack.currentWidget().rootObject()
 
     @staticmethod
     def _destroy(view):
@@ -56,10 +56,10 @@ class RuntimePageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             record = _fake_server(temp)
             view = self._view(record)
-            view.jvm_max_spin.setValue(6)
-            view.jvm_min_spin.setValue(2)
-            view.jvm_extra_edit.setText('-XX:+UseZGC')
-            view._save_runtime()
+            view.setProperty("maximum", 6)
+            view.setProperty("minimum", 2)
+            view.setProperty("extras", '-XX:+UseZGC')
+            view.save.emit()
             info = sj_io.current_settings(record['path'])
             self.assertEqual((info['max'], info['min']), ('6G', '2G'))
             self.assertIn('-XX:+UseZGC', info['extras'])
@@ -68,9 +68,9 @@ class RuntimePageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             record = _fake_server(temp, '-Xmx4G\n')
             view = self._view(record)
-            view.jvm_extra_edit.setText('-javaagent:evil.jar')
-            view._save_runtime()
-            self.assertIn('⛔', view.jvm_status.text())
+            view.setProperty("extras", '-javaagent:evil.jar')
+            view.save.emit()
+            self.assertIn('⛔', view.property("status"))
             self.assertNotIn('javaagent',
                              sj_io.read_text(sj_io.jvm_args_path(record['path'])))
 
@@ -78,28 +78,28 @@ class RuntimePageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             record = _fake_server(temp, '-Xmx4G\n')
             view = self._view(record)
-            view.jvm_max_spin.setValue(2)
-            view.jvm_min_spin.setValue(8)
-            view._save_runtime()
-            self.assertIn('⛔', view.jvm_status.text())
+            view.setProperty("maximum", 2)
+            view.setProperty("minimum", 8)
+            view.save.emit()
+            self.assertIn('⛔', view.property("status"))
             self.assertEqual(sj_io.current_settings(record['path'])['max'], '4G')
 
     def test_reads_existing_values_into_widgets(self):
         with tempfile.TemporaryDirectory() as temp:
             record = _fake_server(temp, '-Xmx8G\n-Xms3G\n-XX:+UseZGC\n')
             view = self._view(record)
-            self.assertEqual(view.jvm_max_spin.value(), 8)
-            self.assertEqual(view.jvm_min_spin.value(), 3)
-            self.assertIn('-XX:+UseZGC', view.jvm_extra_edit.text())
+            self.assertEqual(view.property("maximum"), 8)
+            self.assertEqual(view.property("minimum"), 3)
+            self.assertIn('-XX:+UseZGC', view.property("extras"))
 
     def test_gc_button_replaces_same_family(self):
         """同族 GC 开关只能留一个,否则 JVM 会报冲突。"""
         with tempfile.TemporaryDirectory() as temp:
             record = _fake_server(temp)
             view = self._view(record)
-            view._append_jvm_arg('-XX:+UseG1GC')
-            view._append_jvm_arg('-XX:+UseZGC')
-            args = sj.tokenize(view.jvm_extra_edit.text())
+            view.chooseGc.emit('-XX:+UseG1GC')
+            view.chooseGc.emit('-XX:+UseZGC')
+            args = sj.tokenize(view.property("extras"))
             gcs = [a for a in args if a.endswith('GC')]
             self.assertEqual(len(gcs), 1)
             self.assertIn('-XX:+UseZGC', gcs)
@@ -108,9 +108,9 @@ class RuntimePageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             record = _fake_server(temp, '-Xmx4G\n-Xmn1G\n')
             view = self._view(record)
-            view.jvm_max_spin.setValue(6)
-            view._save_runtime()
-            self.assertIn('⛔', view.jvm_status.text())
+            view.setProperty("maximum", 6)
+            view.save.emit()
+            self.assertIn('⛔', view.property("status"))
             self.assertIn('-Xmn1G', sj_io.read_text(
                 sj_io.jvm_args_path(record['path'])))
 
@@ -118,8 +118,8 @@ class RuntimePageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             record = _fake_server(temp, '-Xmx4G\n')
             view = self._view(record)
-            view.jvm_max_spin.setValue(8)
-            view._save_runtime()
+            view.setProperty("maximum", 8)
+            view.save.emit()
             self.assertTrue(os.path.isfile(
                 sj_io.jvm_args_path(record['path']) + sj_io.BACKUP_SUFFIX))
 

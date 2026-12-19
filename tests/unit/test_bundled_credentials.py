@@ -18,14 +18,11 @@ def test_obfuscation_roundtrip_and_randomization():
     assert marshal.dumps(first) != marshal.dumps(second)
 
 
-def test_custom_precedes_bundle_and_source_has_no_bundle():
-    with patch.object(curseforge, 'load_settings', return_value={'curseforge_api_key': 'custom'}):
-        assert curseforge.api_key() == 'custom'
-    with patch.object(curseforge, 'load_settings', return_value={}):
-        with patch('sys.frozen', True, create=True), patch(
-                'launcher_app.runtime.bundled_credentials.curseforge_key', return_value='bundle'):
-            assert curseforge.api_key() == 'bundle'
-        assert curseforge.api_key() == ''
+def test_release_bundle_and_source_has_no_bundle():
+    with patch('sys.frozen', True, create=True), patch(
+            'launcher_app.runtime.bundled_credentials.curseforge_key', return_value='bundle'):
+        assert curseforge.api_key() == 'bundle'
+    assert curseforge.api_key() == ''
 
 
 def test_bundle_redacted_without_settings():

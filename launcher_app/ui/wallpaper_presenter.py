@@ -20,15 +20,18 @@ def present_wallpaper(source, mask, *, background=None, online=None,
                       settings_surface=None, focus_surface=None,
                       focus_width=0, dock_width=0):
     """Return shared canvas, or None when settings leaves the old canvas intact."""
+    if source is None:
+        for view in (background, online, settings_surface, focus_surface):
+            if view is not None:
+                view.clear()
+        return WallpaperCanvas()
     if online is not None:
         online.set_wallpaper(source, mask)
     if settings_surface is not None:
         settings_surface.set_wallpaper(source, mask)
         return None
     surface = focus_surface if focus_surface is not None else background
-    if source is None or surface is None:
-        if surface is not None:
-            surface.clear()
+    if surface is None:
         if online is not None:
             online.clear()
         return WallpaperCanvas()

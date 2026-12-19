@@ -12,7 +12,6 @@ import sys
 import requests
 
 from launcher_app.resources.downloader import download_file
-from settings import load_settings
 from launcher_app.core.safe_paths import safe_child, safe_component
 from launcher_app.core.task_context import checkpoint
 
@@ -27,9 +26,6 @@ class CurseForgeError(RuntimeError):
 
 
 def api_key() -> str:
-    custom = str(load_settings().get("curseforge_api_key", "") or "").strip()
-    if custom:
-        return custom
     if getattr(sys, 'frozen', False):
         from launcher_app.runtime.bundled_credentials import curseforge_key
         return curseforge_key()
@@ -43,7 +39,7 @@ def configured() -> bool:
 def _headers() -> dict:
     key = api_key()
     if not key:
-        raise CurseForgeError("未配置 CurseForge API Key（设置 → 系统 → CurseForge 资源）")
+        raise CurseForgeError("未配置 CurseForge API Key（仅官方发行版内置）")
     return {"Accept": "application/json", "x-api-key": key}
 
 

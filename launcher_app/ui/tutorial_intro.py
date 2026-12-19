@@ -10,13 +10,10 @@ PPT 式的一页(可跳过)讲清楚:MC 有超多版本(网易/国际,都是 基
 不用引入外部图片资源,避免打包/版权问题。
 """
 from launcher_app.core.i18n import t
-from PySide6.QtCore import QSize, Qt, QRect, QPoint
-from PySide6.QtGui import QColor, QFont, QPainter, QPixmap
-from PySide6.QtWidgets import (
-    QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
-)
-
-from launcher_app.ui.ui_style import card_btn_style, hint_style, set_style, text_color, muted_color
+from PySide6.QtCore import Qt, QRect
+from PySide6.QtGui import QColor, QPainter, QPixmap
+from launcher_app.ui.workspace.quick_dialog import QuickDialog
+from launcher_app.ui.workspace.quick_image import pixmap_url
 
 
 def grass_block_icon(size: int = 96) -> QPixmap:
@@ -52,62 +49,15 @@ def grass_block_icon(size: int = 96) -> QPixmap:
     return pm
 
 
-class TutorialIntroDialog(QDialog):
-    """基础知识页:点「开始引导教程」进入正式引导;点「跳过」直接关闭。"""
-
+class TutorialIntroDialog(QuickDialog):
     def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(t('先了解一下 Minecraft'))
-        self.setMinimumSize(620, 520)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 20)
+        body = t("<div style='line-height:1.7;'><b>• Minecraft 有超多版本</b> —— 有「网易版」和「国际版」两大阵营,而且每一版又同时有「基岩版 Bedrock」和「Java 版」两套。<br><br><b>• 我们属于国际版 Java 版</b> —— 需要正版账号;基岩版(手机/主机为主)和网易版那边更偏商业化。不同阵营/版本不互通,Mod 生态也完全不一样。<br><br><b>• 本启动器做的正是「国际 Java 版」的启动器</b> —— 帮你创建和启动游戏、管理版本、安装 Mod。AI 是按需使用的增强功能，不配置也能正常玩。<br><br><b>• 选版本先看类别</b> —— 「正式版」最稳(其中有几个「黄金版本」Mod 生态最好);「预览版」=公测,可能有 bug;「远古版」=考古,老玩家情怀;「愚人节版」=官方整活小改(类似整合包),图个乐。<br></div>")
+        super().__init__(parent, "Tutorial.qml", t("先了解一下 Minecraft"), (620, 520), dict(
+            intro=True, logo=pixmap_url(grass_block_icon(72)),
+            pages=[dict(title=t("Minecraft 版本太多?先搞清你在玩哪个"), body=body)],
+            labels=dict(tip=t("看完点「开始引导教程」；不想看直接「跳过」，以后随时可在 设置→系统→重播引导教程。"),
+                        close=t("跳过"), start=t("开始引导教程 ▶"))))
 
-        # ---- logo + 标题 ----
-        top = QHBoxLayout()
-        logo_lbl = QLabel()
-        logo_lbl.setPixmap(grass_block_icon(72))
-        logo_lbl.setFixedSize(72, 72)
-        title = QLabel(t('Minecraft 版本太多?先搞清你在玩哪个'))
-        title.setStyleSheet(f"font-size: 18px; font-weight: bold; color:{text_color()};")
-        title.setWordWrap(True)
-        container = QWidget()
-        cly = QVBoxLayout(container); cly.setContentsMargins(0, 0, 0, 0); cly.setSpacing(0)
-        cly.addStretch()
-        cly.addWidget(title)
-        cly.addStretch()
-        top.addWidget(logo_lbl)
-        top.addSpacing(14)
-        top.addWidget(container, 1)
-        layout.addLayout(top)
-
-        # ---- 正文(绿色块卡片) ----
-        body = QLabel(
-            t("<div style='line-height:1.7;'><b>• Minecraft 有超多版本</b> —— 有「网易版」和「国际版」两大阵营,而且每一版又同时有「基岩版 Bedrock」和「Java 版」两套。<br><br><b>• 我们属于国际版 Java 版</b> —— 需要正版账号;基岩版(手机/主机为主)和网易版那边更偏商业化。不同阵营/版本不互通,Mod 生态也完全不一样。<br><br><b>• 本启动器做的正是「国际 Java 版」的启动器</b> —— 帮你创建和启动游戏、管理版本、安装 Mod。AI 是按需使用的增强功能，不配置也能正常玩。<br><br><b>• 选版本先看类别</b> —— 「正式版」最稳(其中有几个「黄金版本」Mod 生态最好);「预览版」=公测,可能有 bug;「远古版」=考古,老玩家情怀;「愚人节版」=官方整活小改(类似整合包),图个乐。<br></div>"))
-        body.setWordWrap(True)
-        body.setTextFormat(Qt.TextFormat.RichText)
-        body.setStyleSheet(
-            f"background:{muted_color()};" if False else
-            "background:#232e3a; color:#d6dde6; border-radius:12px; padding:16px 18px; font-size:14px;")
-        layout.addWidget(body, 1)
-
-        # ---- 按钮:开始引导教程 / 跳过 ----
-        btn_row = QHBoxLayout()
-        hint = QLabel(t('看完点「开始引导教程」；不想看直接「跳过」，以后随时可在 设置→系统→重播引导教程。'))
-        hint.setWordWrap(True)
-        hint.setStyleSheet(hint_style())
-        btn_row.addWidget(hint, 1)
-        skip_btn = QPushButton(t('跳过'))
-        start_btn = QPushButton(t('开始引导教程 ▶'))
-        set_style(skip_btn, card_btn_style)
-        set_style(start_btn, card_btn_style)
-        skip_btn.clicked.connect(lambda: self.done(0))
-        start_btn.clicked.connect(lambda: self.done(1))
-        btn_row.addWidget(skip_btn)
-        btn_row.addWidget(start_btn)
-        # 按钮行右侧对齐:包成一个 QWidget 再 addWidget
-        btn_wrap = QWidget()
-        btn_wrap.setLayout(btn_row)
-        layout.addWidget(btn_wrap)
-
-    def paintEvent(self, ev):
-        super().paintEvent(ev)
+    def exec(self):
+        super().exec()
+        return int(self.content.property("accepted"))

@@ -1,13 +1,3 @@
 {
-  "plugins": [
-    {
-      "name": "mcp_server",
-      "title": "MCP Server",
-      "version": "0.2.0",
-      "description": "把启动器工具暴露给 MCP 客户端(Claude Desktop/VS Code 等),让外部 AI 能调用启动器能力。默认关闭,按需拉起到本地端口。",
-      "author": "erfanyo",
-      "repo": "erfanyo/Agent_Minecraft_Launcher",
-      "download_url": "https://raw.githubusercontent.com/erfanyo/Agent_Minecraft_Launcher/main/plugins/mcp_server.py"
-    }
-  ]
+  "plugins": []
 }

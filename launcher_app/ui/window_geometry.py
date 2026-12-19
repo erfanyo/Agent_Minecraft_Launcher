@@ -19,7 +19,7 @@ from __future__ import annotations
 SETTINGS_KEY = 'window_geometry'
 
 #: 首次启动(或用户点「恢复默认尺寸」)时的窗口尺寸。
-DEFAULT_SIZE = (1280, 860)
+DEFAULT_SIZE = (1020, 680)
 #: 窗口不得小于主窗口自己的最小尺寸(见 MainWindow.setMinimumSize)。
 MIN_SIZE = (700, 560)
 

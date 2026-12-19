@@ -28,8 +28,9 @@ class PopupSurfaceTests(unittest.TestCase):
         wallpaper = QPixmap(200, 120)
         wallpaper.fill(QColor('#3070b0'))
         popup.set_shared_view(wallpaper, 0, 0, 0)
-        self.app.processEvents()
-        self.assertEqual(popup.grab().toImage().pixelColor(100, 60).rgb(),
+        from PySide6.QtTest import QTest
+        QTest.qWait(50)
+        self.assertEqual(popup.grabFramebuffer().pixelColor(100, 60).rgb(),
                          QColor('#3070b0').rgb())
         popup.close()
 

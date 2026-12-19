@@ -1,5 +1,6 @@
 """Instance action dialogs; filesystem operations belong to InstanceActions."""
-from PySide6.QtWidgets import QInputDialog, QLineEdit, QMessageBox
+from launcher_app.ui.dialog_buttons import StandardButton
+from launcher_app.ui.quick_inputs import ask_text
 from launcher_app.core.i18n import t
 from launcher_app.ui.ui_notifications import inline_notice, inline_warning, task_warning, action_question
 
@@ -21,17 +22,21 @@ class InstanceActionsController:
             return
         self.show_status(f'已备份到:{result}')
 
-    def rename(self, instance):
+    def rename(self, instance, name=None):
         if self.busy_any():
             inline_notice(self.parent,t('稍等一下'),t('游戏或安装任务还在运行，结束后再改名吧。'))
             return
         service = self.service_factory()
-        name, accepted = QInputDialog.getText(
-            self.parent, t('重命名实例'),
-            t('新名称（中文、英文、数字和空格均可）：\n不能留空，不能包含 \\ / : * ? " < > |\n不能以下划线开头、以句点结尾，或使用 CON、NUL、COM1 等系统保留名。\n不能与已有实例重名。安装目录和版本文件会同步改名，存档与配置保留。'),
-            QLineEdit.EchoMode.Normal, instance.get('name') or instance['id'])
-        if not accepted:
-            return
+        if name is None:
+            prompt = t('新名称（中文、英文、数字和空格均可）：\n不能留空，不能包含 \\ / : * ? " < > |\n不能以下划线开头、以句点结尾，或使用 CON、NUL、COM1 等系统保留名。\n不能与已有实例重名。安装目录和版本文件会同步改名，存档与配置保留。')
+            show_inline = getattr(self.parent, "_request_instance_rename", None)
+            if callable(show_inline) and show_inline(instance, prompt):
+                return
+            name, accepted = ask_text(
+                self.parent, t('重命名实例'), prompt,
+                instance.get('name') or instance['id'])
+            if not accepted:
+                return
         try:
             new_id = service.rename(instance['id'], name)
         except (OSError, ValueError, RuntimeError) as exc:
@@ -48,16 +53,20 @@ class InstanceActionsController:
         self.select(new_id)
         self.show_status(f'实例和安装目录已改名为：{new_id}')
 
-    def delete(self, instance):
+    def delete(self, instance, confirm=True):
         if self.busy_instance(instance['id']):
             inline_notice(self.parent,t('稍等一下'),t('游戏正在运行，或文件还在准备中，结束后再删除实例吧。'))
             return
         service = self.service_factory()
-        if action_question(self.parent,t('确认删除'),
-                t('确定删除实例 {v0} 吗?\n(只删该实例,共用文件保留)').format(v0=instance['id']),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.Yes) != QMessageBox.StandardButton.Yes:
-            return
+        if confirm:
+            show_inline = getattr(self.parent, "_confirm_instance_action", None)
+            if callable(show_inline) and show_inline("delete", instance):
+                return
+            if action_question(self.parent,t('确认删除'),
+                    t('确定删除实例 {v0} 吗?\n(只删该实例,共用文件保留)').format(v0=instance['id']),
+                    StandardButton.Yes | StandardButton.No,
+                    StandardButton.Yes) != StandardButton.Yes:
+                return
         try:
             service.delete(instance['id'])
         except (OSError,ValueError) as exc:
@@ -66,15 +75,19 @@ class InstanceActionsController:
         self.show_status(f"实例已删除:{instance['id']}")
         self.refresh()
 
-    def clear(self):
+    def clear(self, confirm=True):
         if self.busy_any():
             inline_notice(self.parent, t('稍等一下'), t('游戏正在运行，或文件还在准备中，结束后再删除实例吧。'))
             return
         service = self.service_factory()
-        if action_question(self.parent,t('确认'),t('确定要删除所有实例吗?\n(versions 目录会被清空,共用文件保留)'),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.Yes) != QMessageBox.StandardButton.Yes:
-            return
+        if confirm:
+            show_inline = getattr(self.parent, "_confirm_instance_action", None)
+            if callable(show_inline) and show_inline("clear"):
+                return
+            if action_question(self.parent,t('确认'),t('确定要删除所有实例吗?\n(versions 目录会被清空,共用文件保留)'),
+                    StandardButton.Yes | StandardButton.No,
+                    StandardButton.Yes) != StandardButton.Yes:
+                return
         try:
             result = service.clear_all()
         except (OSError,ValueError) as exc:
