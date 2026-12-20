@@ -236,7 +236,15 @@ class AccountSurfaceController:
 
     def open_skin_studio(self):
         host = self._dialog_parent()
-        host.window().open_skin_editor(host)
+        form = getattr(self, "form", None)
+        button = None
+        if form is not None:
+            try:
+                from PySide6.QtCore import QObject
+                button = form.findChild(QObject, "skinButton")
+            except (AttributeError, TypeError, RuntimeError):
+                button = None
+        host.window().open_skin_editor(button if button is not None else host)
 
     def _choose_microsoft_account(self, uuid):
         from launcher_app.core.accounts import select_microsoft

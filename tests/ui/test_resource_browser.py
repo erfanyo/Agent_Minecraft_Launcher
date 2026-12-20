@@ -315,8 +315,7 @@ def test_resource_links_show_source_and_explicit_cross_platform_search(qtbot):
 
 
 def test_favorites_load_on_open_restore_icons_and_filter_by_actual_type(qtbot, monkeypatch, tmp_path):
-    from launcher_app.ui.resource_center import ResourceCenter
-    from tests.unit.legacy_resource_browser import FavoriteBrowser
+    from launcher_app.ui.resource_center import FavoriteBrowserQmlController, ResourceCenter
     import launcher_app.core.favorites as favorites
     from unittest.mock import Mock
     monkeypatch.setattr(favorites, '_path', lambda: str(tmp_path / 'favorites.json'))
@@ -328,11 +327,11 @@ def test_favorites_load_on_open_restore_icons_and_filter_by_actual_type(qtbot, m
         return dict(bookmark, title='Fresh title', icon_url='https://example.com/icon.png',
                     project_type='shader' if cf else 'mod', _favorite_loaded=True)
     lookup = Mock(side_effect=resolve)
-    monkeypatch.setattr(FavoriteBrowser, 'resolve_bookmark', staticmethod(lookup))
+    monkeypatch.setattr(FavoriteBrowserQmlController, 'resolve_bookmark', staticmethod(lookup))
     def complete(self, key, work, done, **kwargs):
         if key[0] == 'favorite-list':
             done(work())
-    monkeypatch.setattr(FavoriteBrowser, '_async', complete)
+    monkeypatch.setattr(FavoriteBrowserQmlController, '_async', complete)
     center = ResourceCenter(auto_load_versions=False)
     qtbot.addWidget(center)
     assert lookup.call_count == 0

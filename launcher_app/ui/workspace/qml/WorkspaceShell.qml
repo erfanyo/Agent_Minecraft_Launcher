@@ -17,6 +17,10 @@ Item {
     property string noticeText: ""
     property string noticeKind: "information"
     property bool noticeVisible: false
+    property var skinRevealItem: null
+    property point skinRevealCenter: Qt.point(0, 0)
+    property real skinRevealRadius: 0
+    property bool skinRevealActive: false
     signal pluginNoticeEnable()
     signal pluginNoticeLater()
 
@@ -35,6 +39,44 @@ Item {
         anchors.right: shell.sidePanelVisible ? sidePanel.left : parent.right
         anchors.bottom: parent.bottom
         anchors.top: titleLoader.visible ? titleLoader.bottom : parent.top
+
+        ShaderEffect {
+            id: skinReveal
+            objectName: "skinReveal"
+            anchors.fill: parent
+            z: 100
+            visible: shell.skinRevealActive
+            property variant source: skinRevealTexture
+            property point center: shell.skinRevealCenter
+            property real radius: shell.skinRevealRadius
+            property real targetWidth: Math.max(1, width)
+            property real targetHeight: Math.max(1, height)
+            fragmentShader: "
+                varying highp vec2 qt_TexCoord0;
+                uniform highp sampler2D source;
+                uniform highp vec2 center;
+                uniform highp float radius;
+                uniform highp float targetWidth;
+                uniform highp float targetHeight;
+                void main() {
+                    highp vec2 point = qt_TexCoord0 * vec2(targetWidth, targetHeight);
+                    highp float distanceToCenter = distance(point, center);
+                    highp float alpha = 1.0 - smoothstep(radius - 1.0, radius + 1.0, distanceToCenter);
+                    gl_FragColor = texture2D(source, qt_TexCoord0) * alpha;
+                }
+            "
+        }
+        ShaderEffectSource {
+            id: skinRevealTexture
+            objectName: "skinRevealTexture"
+            sourceItem: shell.skinRevealItem
+            width: shell.skinRevealItem ? shell.skinRevealItem.width : 1
+            height: shell.skinRevealItem ? shell.skinRevealItem.height : 1
+            hideSource: shell.skinRevealActive
+            live: true
+            visible: shell.skinRevealActive
+            z: -100
+        }
     }
 
     Item {

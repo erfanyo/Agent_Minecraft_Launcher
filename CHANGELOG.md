@@ -19,6 +19,8 @@
 - 修复设置页滚动时下拉菜单停留在原地的问题：滚动时自动关闭设置页内的弹出菜单。
 - 修复 AI 浮窗边缘缩放报 `QQuickView has no attribute windowHandle`；悬浮球启动后不再误显示 1 个进行中任务。
 - 启动主路径进一步减少 QtWidgets 依赖：`settings`、`os_platform`、`launcher_app` 不再直接 import QtWidgets，主要旧 QuickSurface 包装改为按需加载（遗留 QuickSurface/QQuickWidget 路径仍保留）。
+- 修复进入下载资源收藏夹时报 `NameError: FavoriteBrowser is not defined`；收藏夹控制器改用自身实现，不再引用已移除的旧 QWidget 包装。
+- 皮肤编辑器进入、退出增加围绕登录卡皮肤按钮的圆形展开/收回动画；底层页面在动画中作为背景保留。
 
 ## [v2.0.0-alpha] - 2026-12-16
 

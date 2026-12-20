@@ -1,0 +1,59 @@
+import pytest
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+from launcher_app.ui.ui_anim import is_animations_enabled, set_animations_enabled
+from main import MainWindow
+
+
+pytestmark = pytest.mark.ui
+
+
+def test_skin_editor_enter_and_leave_use_circular_reveal(qtbot):
+    app = QApplication.instance() or QApplication([])
+    previous_motion = is_animations_enabled()
+    previous_center = getattr(app, "_amcl_task_center", None)
+    window = MainWindow()
+    window._save_window_geometry = lambda: None
+    try:
+        window.setGeometry(40, 40, 1020, 680)
+        window.show()
+        QTest.qWait(120)
+        set_animations_enabled(True)
+        home = window.home_panel
+        window.main_tabs.setCurrentWidget(home)
+        QTest.qWait(80)
+
+        home.login_card.open_skin_studio()
+        QTest.qWait(120)
+        shell = window.rootObject()
+        page = window.skin_page
+        assert window.main_tabs.currentWidget() is page
+        assert shell.property("skinRevealActive") is True
+        assert 0 < shell.property("skinRevealRadius")
+        assert page._reveal_previous_root.property("visible") is True
+        QTest.qWait(320)
+        assert shell.property("skinRevealActive") is False
+        assert page._reveal_previous_root.property("visible") is False
+
+        page.leave()
+        QTest.qWait(100)
+        assert window.main_tabs.currentWidget() is page
+        assert shell.property("skinRevealActive") is True
+        assert shell.property("skinRevealRadius") > 0
+        QTest.qWait(260)
+        assert window.main_tabs.currentWidget() is home
+        assert shell.property("skinRevealActive") is False
+        assert shell.property("skinRevealRadius") == 0
+    finally:
+        center = window.task_center
+        window.close()
+        center.shutdown()
+        app.removeEventFilter(center)
+        app.aboutToQuit.disconnect(center.shutdown)
+        if getattr(app, "_amcl_task_center", None) is center:
+            if previous_center is None:
+                del app._amcl_task_center
+            else:
+                app._amcl_task_center = previous_center
+        set_animations_enabled(previous_motion)

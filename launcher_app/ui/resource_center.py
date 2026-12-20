@@ -1701,10 +1701,17 @@ class FavoriteBrowserQmlController(ResourceBrowserQmlController):
 
     @staticmethod
     def resolve_bookmark(bookmark):
-        return FavoriteBrowser.resolve_bookmark(bookmark)
-
-    def _async(self, *args, **kwargs):
-        return FavoriteBrowser._async(self, *args, **kwargs)
+        reference = bookmark.get('_favorite_ref', {})
+        source = reference.get('source') or bookmark.get('source', 'modrinth')
+        if source == 'curseforge':
+            import launcher_app.resources.curseforge as curseforge
+            project_id = reference.get('project_id') or bookmark['slug'].removeprefix('curseforge-')
+            hit = curseforge.get_mod(int(project_id))
+        else:
+            import launcher_app.resources.modrinth as modrinth
+            hit = dict(modrinth.get_project(reference.get('project_id') or bookmark['slug']),
+                       source='modrinth')
+        return dict(hit, _favorite_ref=reference, _favorite_loaded=True)
 
     def _on_selected(self, current, previous):
         self._bookmark_generation = getattr(self, '_bookmark_generation', 0) + 1
@@ -2075,7 +2082,7 @@ class ResourceCenterController:
             from launcher_app.core.task_context import submit
             def one(bookmark):
                 try:
-                    return bookmark['slug'], FavoriteBrowser.resolve_bookmark(bookmark)
+                    return bookmark['slug'], FavoriteBrowserQmlController.resolve_bookmark(bookmark)
                 except Exception:
                     return bookmark['slug'], None
             with ThreadPoolExecutor(max_workers=4) as pool:
