@@ -21,6 +21,7 @@
 - 启动主路径进一步减少 QtWidgets 依赖：`settings`、`os_platform`、`launcher_app` 不再直接 import QtWidgets，主要旧 QuickSurface 包装改为按需加载（遗留 QuickSurface/QQuickWidget 路径仍保留）。
 - 修复进入下载资源收藏夹时报 `NameError: FavoriteBrowser is not defined`；收藏夹控制器改用自身实现，不再引用已移除的旧 QWidget 包装。
 - 皮肤编辑器进入、退出增加围绕登录卡皮肤按钮的圆形展开/收回动画；底层页面在动画中作为背景保留。
+- 修复皮肤编辑器退出动画结束时对 QML 按钮调用 `setFocus(Qt.OtherFocusReason)` 报类型错误。
 
 ## [v2.0.0-alpha] - 2026-12-16
 

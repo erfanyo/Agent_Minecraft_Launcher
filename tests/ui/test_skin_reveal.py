@@ -9,7 +9,7 @@ from main import MainWindow
 pytestmark = pytest.mark.ui
 
 
-def test_skin_editor_enter_and_leave_use_circular_reveal(qtbot):
+def test_skin_editor_enter_and_leave_use_circular_reveal(qtbot, capfd):
     app = QApplication.instance() or QApplication([])
     previous_motion = is_animations_enabled()
     previous_center = getattr(app, "_amcl_task_center", None)
@@ -45,6 +45,8 @@ def test_skin_editor_enter_and_leave_use_circular_reveal(qtbot):
         assert window.main_tabs.currentWidget() is home
         assert shell.property("skinRevealActive") is False
         assert shell.property("skinRevealRadius") == 0
+        _stdout, stderr = capfd.readouterr()
+        assert "TypeError" not in stderr
     finally:
         center = window.task_center
         window.close()

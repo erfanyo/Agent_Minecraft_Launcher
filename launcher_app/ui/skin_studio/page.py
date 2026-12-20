@@ -62,10 +62,12 @@ class SkinPage(SkinStudio):
     def leave(self):
         w=self.launcher
         self.transition.play(False,self.origin,lambda:w.main_tabs.setCurrentWidget(self.previous))
-        if hasattr(self.origin, "setFocus"):
+        if self.origin is None:
+            return
+        if hasattr(self.origin, "forceActiveFocus"):
+            self.origin.forceActiveFocus(Qt.OtherFocusReason)
+        elif hasattr(self.origin, "setFocus"):
             self.origin.setFocus(Qt.OtherFocusReason)
-        else:
-            self.origin.forceActiveFocus()
 
 
 class SkinPageScene(SkinStudioScene):
@@ -124,10 +126,10 @@ class SkinPageScene(SkinStudioScene):
         if shell is not None:
             shell.setProperty("skinRevealActive", False)
         self._reveal_backdrop = None
-        if origin is not None and hasattr(origin,"setFocus"):
+        if origin is not None and hasattr(origin, "forceActiveFocus"):
+            origin.forceActiveFocus(Qt.OtherFocusReason)
+        elif origin is not None and hasattr(origin, "setFocus"):
             origin.setFocus(Qt.OtherFocusReason)
-        elif origin is not None:
-            origin.forceActiveFocus()
 
     def _page_root(self, page):
         if page is None:
