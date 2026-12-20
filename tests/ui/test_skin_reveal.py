@@ -31,16 +31,18 @@ def test_skin_editor_enter_and_leave_use_circular_reveal(qtbot, capfd):
         assert window.main_tabs.currentWidget() is page
         assert shell.property("skinRevealActive") is True
         assert 0 < shell.property("skinRevealRadius")
-        assert page._reveal_previous_root.property("visible") is True
+        assert shell.property("skinRevealOpening") is True
+        assert shell.property("skinRevealImage").startswith("file:")
         QTest.qWait(320)
         assert shell.property("skinRevealActive") is False
-        assert page._reveal_previous_root.property("visible") is False
+        assert shell.property("skinRevealImage") == ""
 
         page.leave()
         QTest.qWait(100)
-        assert window.main_tabs.currentWidget() is page
+        assert window.main_tabs.currentWidget() is home
         assert shell.property("skinRevealActive") is True
         assert shell.property("skinRevealRadius") > 0
+        assert shell.property("skinRevealOpening") is False
         QTest.qWait(260)
         assert window.main_tabs.currentWidget() is home
         assert shell.property("skinRevealActive") is False

@@ -22,6 +22,7 @@
 - 修复进入下载资源收藏夹时报 `NameError: FavoriteBrowser is not defined`；收藏夹控制器改用自身实现，不再引用已移除的旧 QWidget 包装。
 - 皮肤编辑器进入、退出增加围绕登录卡皮肤按钮的圆形展开/收回动画；底层页面在动画中作为背景保留。
 - 修复皮肤编辑器退出动画结束时对 QML 按钮调用 `setFocus(Qt.OtherFocusReason)` 报类型错误。
+- 修复皮肤编辑器动画在部分 Qt Quick 后端（软件渲染）完全不显示的问题：改用窗口截图 + Canvas 圆形擦除/裁切实现，不再依赖 ShaderEffect。
 
 ## [v2.0.0-alpha] - 2026-12-16
 

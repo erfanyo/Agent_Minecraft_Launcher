@@ -17,9 +17,10 @@ Item {
     property string noticeText: ""
     property string noticeKind: "information"
     property bool noticeVisible: false
-    property var skinRevealItem: null
+    property string skinRevealImage: ""
     property point skinRevealCenter: Qt.point(0, 0)
     property real skinRevealRadius: 0
+    property bool skinRevealOpening: true
     property bool skinRevealActive: false
     signal pluginNoticeEnable()
     signal pluginNoticeLater()
@@ -40,43 +41,6 @@ Item {
         anchors.bottom: parent.bottom
         anchors.top: titleLoader.visible ? titleLoader.bottom : parent.top
 
-        ShaderEffect {
-            id: skinReveal
-            objectName: "skinReveal"
-            anchors.fill: parent
-            z: 100
-            visible: shell.skinRevealActive
-            property variant source: skinRevealTexture
-            property point center: shell.skinRevealCenter
-            property real radius: shell.skinRevealRadius
-            property real targetWidth: Math.max(1, width)
-            property real targetHeight: Math.max(1, height)
-            fragmentShader: "
-                varying highp vec2 qt_TexCoord0;
-                uniform highp sampler2D source;
-                uniform highp vec2 center;
-                uniform highp float radius;
-                uniform highp float targetWidth;
-                uniform highp float targetHeight;
-                void main() {
-                    highp vec2 point = qt_TexCoord0 * vec2(targetWidth, targetHeight);
-                    highp float distanceToCenter = distance(point, center);
-                    highp float alpha = 1.0 - smoothstep(radius - 1.0, radius + 1.0, distanceToCenter);
-                    gl_FragColor = texture2D(source, qt_TexCoord0) * alpha;
-                }
-            "
-        }
-        ShaderEffectSource {
-            id: skinRevealTexture
-            objectName: "skinRevealTexture"
-            sourceItem: shell.skinRevealItem
-            width: shell.skinRevealItem ? shell.skinRevealItem.width : 1
-            height: shell.skinRevealItem ? shell.skinRevealItem.height : 1
-            hideSource: shell.skinRevealActive
-            live: true
-            visible: shell.skinRevealActive
-            z: -100
-        }
     }
 
     Item {
@@ -420,4 +384,52 @@ Item {
     }
 
     onColorsChanged: syncPageColors()
+
+    Canvas {
+        id: skinRevealCanvas
+        objectName: "skinReveal"
+        anchors.fill: parent
+        z: 2500
+        visible: shell.skinRevealActive
+        property real radius: shell.skinRevealRadius
+        property point center: shell.skinRevealCenter
+        property bool opening: shell.skinRevealOpening
+        onRadiusChanged: requestPaint()
+        onOpeningChanged: requestPaint()
+        onVisibleChanged: if (visible) requestPaint()
+        onPaint: {
+            const ctx = getContext("2d")
+            ctx.clearRect(0, 0, width, height)
+            if (skinRevealShot.status !== Image.Ready) return
+            ctx.save()
+            if (opening) {
+                // The old page is a full-window screenshot. Cut a growing
+                // circular hole in it to reveal the new skin page underneath.
+                ctx.drawImage(skinRevealShot, 0, 0, width, height)
+                ctx.globalCompositeOperation = "destination-out"
+                ctx.beginPath()
+                ctx.arc(center.x, center.y, Math.max(0, radius), 0, Math.PI * 2)
+                ctx.fillStyle = "#000000"
+                ctx.fill()
+                ctx.globalCompositeOperation = "source-over"
+            } else {
+                // Closing: keep only a shrinking circular screenshot of the
+                // skin page above the restored previous page.
+                ctx.beginPath()
+                ctx.arc(center.x, center.y, Math.max(0, radius), 0, Math.PI * 2)
+                ctx.clip()
+                ctx.drawImage(skinRevealShot, 0, 0, width, height)
+            }
+            ctx.restore()
+        }
+    }
+    Image {
+        id: skinRevealShot
+        objectName: "skinRevealShot"
+        visible: false
+        asynchronous: false
+        cache: false
+        source: shell.skinRevealImage
+        onStatusChanged: if (status === Image.Ready) skinRevealCanvas.requestPaint()
+    }
 }
