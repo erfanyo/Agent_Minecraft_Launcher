@@ -7,6 +7,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 
 
 def _utc_now():
@@ -29,7 +30,19 @@ def _write_json(path, value):
             os.chmod(pending, 0o600)
         except OSError:
             pass
-        os.replace(pending, path)
+        # Windows readers (UI status polling or tests) hold host.json without
+        # FILE_SHARE_DELETE, so os.replace can transiently fail with WinError 5/32.
+        # Retrying briefly keeps the host alive to publish exit state instead of
+        # dying mid-finalize and leaving a stale "running": true file.
+        deadline = time.monotonic() + 2.0
+        while True:
+            try:
+                os.replace(pending, path)
+                break
+            except PermissionError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.02)
     finally:
         try:
             pending.unlink(missing_ok=True)

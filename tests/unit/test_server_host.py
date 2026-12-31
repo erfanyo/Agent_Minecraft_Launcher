@@ -1,15 +1,57 @@
+import json
+import os
+import subprocess
 import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
-import os
-import subprocess
 
+from launcher_app.servers import server_host
 from launcher_app.servers.server_host_client import managed_status, send_server_command
 
 
 class ServerHostTests(unittest.TestCase):
+    def test_write_json_retries_transient_replace_contention(self):
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root, 'host.json')
+            target.write_text('{"running": true}', encoding='utf-8')
+            real_replace = os.replace
+            attempts = []
+
+            def flaky_replace(src, dst):
+                attempts.append(1)
+                if len(attempts) < 4:
+                    raise PermissionError(5, 'Access is denied')
+                return real_replace(src, dst)
+
+            with unittest.mock.patch.object(os, 'replace', side_effect=flaky_replace):
+                server_host._write_json(target, {'running': False, 'exitCode': 0})
+            self.assertGreaterEqual(len(attempts), 4)
+            saved = json.loads(target.read_text(encoding='utf-8'))
+            self.assertEqual(saved, {'running': False, 'exitCode': 0})
+            self.assertFalse(list(Path(root).glob('*.pending')))
+
+    def test_write_json_gives_up_after_persistent_lock(self):
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root, 'host.json')
+            fake_now = [0.0]
+
+            def fake_monotonic():
+                fake_now[0] += 1.0
+                return fake_now[0]
+
+            with unittest.mock.patch.object(os, 'replace',
+                                           side_effect=PermissionError(5, 'locked')), \
+                    unittest.mock.patch.object(server_host.time, 'monotonic',
+                                               side_effect=fake_monotonic), \
+                    unittest.mock.patch.object(server_host.time, 'sleep'):
+                with self.assertRaises(PermissionError):
+                    server_host._write_json(target, {'running': False})
+            # Temp files are cleaned up on failure and no partial state is left behind.
+            self.assertFalse(list(Path(root).glob('*.pending')))
+
     def test_removed_server_directory_has_no_managed_session(self):
         with tempfile.TemporaryDirectory() as root:
             missing = Path(root, 'removed-server')
@@ -51,10 +93,12 @@ class ServerHostTests(unittest.TestCase):
                 self.assertIn('SERVER READY', text)
                 self.assertIn('COMMAND say hello', text)
             finally:
-                try:
-                    send_server_command(root, 'stop')
-                except Exception:
-                    pass
+                for _ in range(5):
+                    try:
+                        send_server_command(root, 'stop')
+                        break
+                    except Exception:
+                        time.sleep(0.05)
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
                 ended = managed_status(root, probe=False)
