@@ -159,9 +159,12 @@ def model_sources_properties(settings) -> dict:
     """Initial properties for ModelSources.qml (shared by shared scene and wrapper)."""
     from launcher_app.ai.assistant_defaults import _CLOUD_PROVIDERS, LOCAL_MODEL_ID
     from launcher_app.ai import model_registry
+    from launcher_app.ai.local_ai import PINNED_RUNTIME_VERSION, runtime_available
     settings = settings or {}
     profiles, expanded = _initial_state(settings)
     labels = {"builtin": "内置模型", "fold": "收起", "edit": "编辑", "backend": "推理后端:", "download": "下载模型",
+              "autoDownload": "自动下载本地 AI 组件",
+              "autoDownloadHint": f"首次使用内置模型时，后台自动下载固定版本（llama.cpp {PINNED_RUNTIME_VERSION} + Qwen3.5-0.8B xLAM）；不自动升级，日后可手动更新或改用 LM Studio。",
               "builtinHelp": "内置离线小模型:适合基础问答与直白指令;模糊/复杂任务建议用 API 模型。",
               "add": "+ 添加模型", "remove": "删除", "name": "来源名称，例如：本机 Bonsai", "key": "API 密钥",
               "advanced": "自定义设置  ▾", "foldAdvanced": "自定义设置  ▴", "base": "API 地址",
@@ -173,11 +176,13 @@ def model_sources_properties(settings) -> dict:
                "inputModalities": "输入模态", "textInput": "文本", "imageInput": "图片",
                "help": "· 每张卡片 = 一个模型来源;点「编辑」展开配置 API 密钥 / 模型目录;\n· 「内置」卡片是启动器自带的离线小模型,展开内容为下载状态与推理后端;\n· 「+ 添加模型」可新增服务商(DeepSeek、Ollama、LM Studio、自定义等)。"}
     gpu = settings.get("ai_local_gpu", "auto")
+    ready = model_registry.is_downloaded(LOCAL_MODEL_ID) and runtime_available()
     return {
         "labels": {key: t(text) for key, text in labels.items()} | {"gpus": [
             {"key": key, "label": t(text)} for key, text in (("auto", "自动(优先 Vulkan)"), ("cpu", "仅 CPU"), ("vulkan", "Vulkan GPU"))]},
         "gpu": gpu if gpu in ("auto", "cpu", "vulkan") else "auto",
-        "builtinStatus": t("内置模型:") + (t("✅ 已下载") if model_registry.is_downloaded(LOCAL_MODEL_ID) else t("未下载(约500MB,可点下载获取)")),
+        "autoDownload": bool(settings.get("ai_local_auto_download", True)),
+        "builtinStatus": t("内置模型:") + (t("✅ 已下载") if ready else t("未下载(约500MB,可点下载获取)")),
         "providers": _rows_for(profiles, expanded),
         "providerTypes": [{"key": pid, "label": name} for name, pid in _CLOUD_PROVIDERS],
     }
@@ -197,6 +202,7 @@ class ModelCardsController(QObject):
         self._reachable = {}
         self.profiles, self._expanded = _initial_state(settings)
         self.root.changeGpu.connect(lambda _: self.changed.emit())
+        self.root.autoDownloadChanged.connect(lambda *_: self.changed.emit())
         self.root.addProvider.connect(self.add_provider)
         self.root.removeProvider.connect(self.remove_provider)
         self.root.editProvider.connect(self.edit_provider)
@@ -357,7 +363,13 @@ class ModelCardsController(QObject):
             return
         self.root.setProperty("downloading", True)
         self.root.setProperty("builtinStatus", t("内置模型:下载中…"))
-        task = BackgroundTask(lambda _: model_registry.download(LOCAL_MODEL_ID), self)
+
+        def download_all(_):
+            from launcher_app.ai.local_ai import ensure_runtime_installed
+            ensure_runtime_installed(manual=True)
+            return model_registry.download(LOCAL_MODEL_ID)
+
+        task = BackgroundTask(download_all, self)
         task.succeeded.connect(lambda _: self.root.setProperty("builtinStatus", t("内置模型:") + t("✅ 已下载")))
         task.failed.connect(lambda message: self.root.setProperty("builtinStatus", t("内置模型:下载失败({v0})").format(v0=message)))
         task.finished.connect(lambda: self.root.setProperty("downloading", False))
@@ -386,6 +398,7 @@ class ModelCardsController(QObject):
                "ai_cloud_models": {pid: data["models"] for pid, data in profiles.items()},
                "ai_cloud_api_keys": {pid: data["api_key"] for pid, data in profiles.items()},
                "ai_model_providers": profiles, "ai_local_gpu": self.root.property("gpu")}
+        out["ai_local_auto_download"] = bool(self.root.property("autoDownload"))
         if out["ai_source"] == "local":
             out.update({key: settings[key] for key in ("ai_provider", "ai_model", "ai_base_url", "ai_api_key") if key in settings})
         if profiles:

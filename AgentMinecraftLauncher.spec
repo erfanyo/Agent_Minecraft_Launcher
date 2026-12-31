@@ -19,7 +19,7 @@ SMOKE_IMPORTS = [
     'paths', 'settings',
     'os_platform.system', 'os_platform.openpath', 'os_platform.temperature', 'os_platform.notify',
     'launcher_app.instances.game_command', 'launcher_app.ui.lan_tools', 'launcher_app.ui.instance_manager', 'launcher_app.ui.version_home', 'launcher_app.ui.online_center',
-    'launcher_app.ai.assistant_ui', 'launcher_app.ai.local_ai', 'ci_smoke',
+    'launcher_app.ai.assistant_ui', 'launcher_app.ai.local_ai', 'ci_smoke', 'tools.fetch_llamacpp',
 ]
 
 # PySide6 的 QtCore 依赖同目录中的 MSVC/Qt 运行库；显式补齐运行库。

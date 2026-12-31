@@ -70,6 +70,7 @@ class _Signals(QObject):
     user_ask_cancel = Signal()
     action_confirm = Signal(str, str, object, object)  # (工具名, 预览文本, 结果列表, 事件) 主线程确认
     local_dl_start = Signal()              # 需要开始下载本地模型 → 主线程开下载(带进度弹窗)
+    local_dl_phase = Signal(str)           # 本地 AI 组件下载阶段说明(跨线程)
     local_dl_progress = Signal(int, int)   # 本地模型下载进度(done, total)(跨线程)
     local_dl_done = Signal(str)            # 本地模型下载完成/失败的消息(跨线程)
     local_status = Signal(str)             # 本地模型状态文字(未下载/下载中/已就绪/推理中)(跨线程)
@@ -167,6 +168,7 @@ def _bind_ai_chat(controller, host, settings, history, input, *, floating_host: 
     controller.signals.action_confirm.connect(controller._on_action_confirm_ui)
     # 本地模型下载(跨线程发信号,主线程更新进度弹窗,避免跨线程碰 UI)
     controller.signals.local_dl_start.connect(controller._start_local_download)
+    controller.signals.local_dl_phase.connect(controller._on_local_dl_phase)
     controller.signals.local_dl_progress.connect(controller._on_local_dl_progress)
     controller.signals.local_dl_done.connect(controller._on_local_dl_done)
     controller.signals.local_status.connect(controller._on_local_status)
@@ -1128,7 +1130,8 @@ class AIChatController:
         """模型文件是否已下载且校验通过(§2 懒加载:没下就提示+走云端)"""
         try:
             import launcher_app.ai.model_registry as model_registry
-            return model_registry.is_downloaded(LOCAL_MODEL_ID)
+            from launcher_app.ai.local_ai import runtime_available
+            return model_registry.is_downloaded(LOCAL_MODEL_ID) and runtime_available()
         except Exception:
             return False
 
@@ -1244,15 +1247,26 @@ class AIChatController:
         def dl():
             try:
                 import launcher_app.ai.model_registry as model_registry
+                from launcher_app.ai import local_ai
+                if not local_ai.runtime_available():
+                    self.signals.local_dl_phase.emit(t("正在下载本地 AI 运行环境（固定版本 b10590）…"))
+                    local_ai.ensure_runtime_installed(manual=True)
                 model_registry.download(
                     LOCAL_MODEL_ID,
-                    progress_callback=lambda d, t: self.signals.local_dl_progress.emit(d, t))
+                    progress_callback=lambda done, total: self.signals.local_dl_progress.emit(done, total))
                 self.signals.local_dl_done.emit("✅ 本地模型下载完成,之后可用内置本地模型。")
             except Exception as e:
                 self.signals.local_dl_done.emit(
                     f"❌ 本地模型下载失败:{type(e).__name__}: {str(e)[:200]}(可稍后重新触发)")
 
         threading.Thread(target=dl, daemon=True).start()
+
+    def _on_local_dl_phase(self, text):
+        """主线程:切换下载弹窗的阶段说明(运行环境 / 模型)。"""
+        if self._local_dlg is not None:
+            self._local_dlg.set_status(text)
+        if self._local_enabled():
+            self._on_local_status(text)
 
     def _on_local_dl_progress(self, done, total):
         """主线程:更新下载进度弹窗 + 状态栏文字(跨线程信号已搬回主线程)。"""
@@ -1288,7 +1302,8 @@ class AIChatController:
         """本地模型当前状态文字(只读,不碰 UI,可在任意线程算)。"""
         try:
             import launcher_app.ai.model_registry as model_registry
-            ready = model_registry.is_downloaded(LOCAL_MODEL_ID)
+            from launcher_app.ai.local_ai import runtime_available
+            ready = model_registry.is_downloaded(LOCAL_MODEL_ID) and runtime_available()
         except Exception:
             ready = False
         if getattr(self, "_local_preloading", False):
@@ -1334,7 +1349,8 @@ class AIChatController:
                 return
             try:
                 import launcher_app.ai.model_registry as model_registry
-                if not model_registry.is_downloaded(LOCAL_MODEL_ID):
+                from launcher_app.ai.local_ai import runtime_available
+                if not model_registry.is_downloaded(LOCAL_MODEL_ID) or not runtime_available():
                     return
             except Exception:
                 return

@@ -9,6 +9,7 @@ SettingsPage {
     required property var providerTypes
     required property string gpu
     required property string builtinStatus
+    required property bool autoDownload
     property bool downloading
     property bool builtinOpen
     signal changeGpu(string value)
@@ -35,6 +36,19 @@ SettingsPage {
         KeyPicker {
             model: page.labels.gpus; selectedKey: page.gpu
             onActivated: { page.gpu = currentValue; page.changeGpu(currentValue) }
+        }
+        SettingsPage.PreferenceSwitch {
+            objectName: "localAutoDownload"
+            colors: page.colors
+            checked: page.autoDownload
+            text: page.labels.autoDownload
+            onToggled: page.autoDownload = checked
+        }
+        Label {
+            Layout.fillWidth: true
+            text: page.labels.autoDownloadHint
+            wrapMode: Text.Wrap
+            color: page.colors.muted
         }
         ActionButton { colors: page.colors; text: page.labels.download; enabled: !page.downloading; onClicked: page.download() }
         Label { Layout.fillWidth: true; text: page.labels.builtinHelp; wrapMode: Text.Wrap; color: page.colors.muted }

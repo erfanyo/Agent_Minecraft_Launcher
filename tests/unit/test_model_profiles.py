@@ -69,6 +69,22 @@ def test_autosave_does_not_switch_builtin_back_to_api():
     panel.deleteLater()
 
 
+def test_auto_download_setting_roundtrip_and_emits_change():
+    app = QApplication.instance() or QApplication([])
+    s = settings()
+    s['ai_local_auto_download'] = False
+    panel = ModelCardsPanel(s)
+    assert panel.root.property('autoDownload') is False
+    assert panel.values()['ai_local_auto_download'] is False
+    changed = []
+    panel.changed.connect(lambda: changed.append(True))
+    panel.root.setProperty('autoDownload', True)
+    app.processEvents()
+    assert panel.values()['ai_local_auto_download'] is True
+    assert changed
+    panel.deleteLater()
+
+
 def test_model_capability_fields_roundtrip_and_drive_helpers():
     app = QApplication.instance() or QApplication([])
     panel = ModelCardsPanel(settings())

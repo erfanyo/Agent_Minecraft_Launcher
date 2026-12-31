@@ -2011,7 +2011,10 @@
     "连接信息已修改，请重新检测。": "Connection details have been modified; please recheck.",
     "选择文件夹": "Select folder",
     "配置模型…": "Configure model…",
-    "重新检测": "Recheck"
+    "重新检测": "Recheck",
+    "自动下载本地 AI 组件": "Auto-download local AI components",
+    "首次使用内置模型时，后台自动下载固定版本（llama.cpp b10590 + Qwen3.5-0.8B xLAM）；不自动升级，日后可手动更新或改用 LM Studio。": "On first use of the built-in model, the pinned versions (llama.cpp b10590 + Qwen3.5-0.8B xLAM) are downloaded in the background. No auto-updates; later you can update manually or switch to LM Studio.",
+    "正在下载本地 AI 运行环境（固定版本 b10590）…": "Downloading the local AI runtime (pinned version b10590)…"
   },
   "stage": "preview",
   "translation_source": "Existing reviewed English plus LM Studio hy-mt2-7b drafts, reviewed for visible UI and protected tokens; see docs/hymt2-translation-review.md"

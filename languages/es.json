@@ -2013,6 +2013,9 @@
     "连接信息已修改，请重新检测。": "La información de conexión se ha modificado, por favor realice una nueva detección.",
     "选择文件夹": "Seleccionar carpeta",
     "配置模型…": "Configurar modelo…",
-    "重新检测": "Realizar nueva detección"
+    "重新检测": "Realizar nueva detección",
+    "自动下载本地 AI 组件": "Descargar automáticamente los componentes de IA local",
+    "首次使用内置模型时，后台自动下载固定版本（llama.cpp b10590 + Qwen3.5-0.8B xLAM）；不自动升级，日后可手动更新或改用 LM Studio。": "Al usar el modelo integrado por primera vez, se descargan en segundo plano las versiones fijas (llama.cpp b10590 + Qwen3.5-0.8B xLAM). No se actualiza automáticamente; más adelante puede actualizar manualmente o cambiar a LM Studio.",
+    "正在下载本地 AI 运行环境（固定版本 b10590）…": "Descargando el entorno de ejecución de IA local (versión fija b10590)…"
   }
 }

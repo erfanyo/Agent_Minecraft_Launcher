@@ -86,14 +86,19 @@ def _asset_name(version: str, os_name: str, arch: str, variant: str = "cpu") -> 
     return None
 
 
-def _download(url: str, dest: str) -> None:
+def _download(url: str, dest: str, progress_callback=None) -> None:
     print(f"下载 {url} ...")
     r = requests.get(url, stream=True, timeout=120)
     r.raise_for_status()
+    total = int(r.headers.get("content-length", 0) or 0)
+    done = 0
     with open(dest, "wb") as f:
         for chunk in r.iter_content(chunk_size=1024 * 256):
             if chunk:
                 f.write(chunk)
+                done += len(chunk)
+                if progress_callback:
+                    progress_callback(done, total)
 
 
 def _sha256(path: str) -> str:
@@ -200,6 +205,49 @@ def verify_runtime(dest_dir: str, os_name: str, *, execute: bool = False) -> lis
             detail = (result.stderr or result.stdout or "无输出").strip()
             raise RuntimeError(f"llama-server --version 失败({result.returncode})：{detail}")
     return sorted(names)
+
+
+def ensure_runtime(version: str = DEFAULT_VERSION, variant: str = "cpu", *,
+                   force: bool = False, progress_callback=None) -> str:
+    """确保指定版本的 llama.cpp server 运行时已就位，返回运行时目录。
+
+    自动下载只使用本文件登记的固定版本与 SHA256；不会检查或拉取更新版本。
+    progress_callback(done, total) 可选，用于下载进度展示。
+    """
+    from paths import runtime_llama_vulkan_dir
+    os_name = current_os_name()
+    arch = current_arch()
+    asset = _asset_name(version, os_name, arch, variant)
+    if asset is None:
+        raise RuntimeError(f"不支持的平台/架构/变体：{os_name}/{arch}/{variant}")
+    dest_dir = runtime_llama_vulkan_dir() if variant == "vulkan" else runtime_llama_dir()
+    suffix = ".exe" if os_name == "windows" else ""
+    exe = os.path.join(dest_dir, "llama-server" + suffix)
+    if os.path.exists(exe) and not force:
+        try:
+            verify_runtime(dest_dir, os_name, execute=True)
+            return dest_dir
+        except Exception:
+            pass
+    expected = ASSET_SHA256.get(asset)
+    if not expected:
+        raise RuntimeError(f"没有登记 {asset} 的 SHA256，拒绝自动下载")
+    os.makedirs(dest_dir, exist_ok=True)
+    archive = os.path.join(dest_dir, asset)
+    url = f"https://github.com/ggml-org/llama.cpp/releases/download/{version}/{asset}"
+    try:
+        _download(url, archive, progress_callback=progress_callback)
+        actual = _sha256(archive)
+        if actual != expected:
+            raise RuntimeError(f"SHA256 不匹配：期望 {expected}，实际 {actual}")
+        _extract(archive, dest_dir, os_name)
+        verify_runtime(dest_dir, os_name, execute=True)
+    finally:
+        try:
+            os.remove(archive)
+        except OSError:
+            pass
+    return dest_dir
 
 
 def main() -> int:

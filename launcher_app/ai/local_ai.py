@@ -77,6 +77,8 @@ LLAMA_DIR = runtime_llama_dir()
 # 平台相关:Windows 下 llama 可执行带 .exe 后缀,mac/Linux 不带(否则找不到)
 _LLAMA_EXE_SUFFIX = ".exe" if sys.platform.startswith("win") else ""
 SERVER_EXE = os.path.join(LLAMA_DIR, "llama-server" + _LLAMA_EXE_SUFFIX)
+# 自动下载只锚定这个版本；升级需要显式修改此版本号与 fetch_llamacpp 的 SHA256 表。
+PINNED_RUNTIME_VERSION = "b10590"
 
 # 推理后端(见 ai_local_gpu 设置):auto / cpu / vulkan。
 # CPU 与 Vulkan 是两个不同的 llama-server 二进制(分目录共存),按设置/探测选一个。
@@ -122,6 +124,13 @@ def resolve_server_exe(backend: str = "auto") -> tuple[str, str]:
     return SERVER_EXE, "cpu"
 
 
+def runtime_available(backend: str | None = None) -> bool:
+    """当前选择的 llama-server 运行时是否已经安装（不触发下载）。"""
+    chosen = backend if backend is not None else gpu_backend_from_settings()
+    exe, _ = resolve_server_exe(chosen)
+    return os.path.isfile(exe)
+
+
 def gpu_backend_from_settings() -> str:
     """从启动器设置读 ai_local_gpu(auto/cpu/vulkan);读不到返回 'auto'。"""
     try:
@@ -151,26 +160,56 @@ def _gpu_flags(backend: str) -> list[str]:
     return []
 
 
-def _ensure_llama_runtime():
-    """兼容旧包：若旧 exe 仍内置 llama.cpp，首次运行时复制到 AMCL/runtime/llama-cpp。
-    2.0 版本起主 exe 不再内置，由可选的 LocalAI-Runtime 包提供运行时。"""
-    if os.path.isfile(SERVER_EXE):
+def _ensure_llama_runtime(gpu: str | None = None, progress_callback=None, *, manual: bool = False):
+    """确保固定版本的 llama.cpp 运行时已安装。
+
+    旧的整包构建若仍内置运行时，首次运行时复制到 AMCL/runtime/llama-cpp；
+    2.0 起主 exe 不再内置：设置开启自动下载（或用户手动点「下载模型」）时，
+    从固定 release 下载当前锚定的 PINNED_RUNTIME_VERSION，并校验 SHA256。
+    """
+    exe, _ = resolve_server_exe(gpu if gpu is not None else gpu_backend_from_settings())
+    if os.path.isfile(exe):
         return
     meipass = getattr(sys, "_MEIPASS", "")
-    if not meipass:
+    src = os.path.join(meipass, "runtime", "llama-cpp") if meipass else ""
+    if src and os.path.isdir(src):
+        try:
+            import shutil
+            os.makedirs(LLAMA_DIR, exist_ok=True)
+            for name in os.listdir(src):
+                s = os.path.join(src, name)
+                if os.path.isfile(s):
+                    shutil.copy2(s, os.path.join(LLAMA_DIR, name))
+        except OSError:
+            pass
+    exe, _ = resolve_server_exe(gpu if gpu is not None else gpu_backend_from_settings())
+    if os.path.isfile(exe):
         return
-    src = os.path.join(meipass, "runtime", "llama-cpp")
-    if not os.path.isdir(src):
-        return
+    if not manual:
+        try:
+            from settings import load_settings
+            auto = bool(load_settings().get("ai_local_auto_download", True))
+        except Exception:
+            auto = True
+        if not auto:
+            return
+    chosen = (gpu if gpu is not None else gpu_backend_from_settings()) or "auto"
+    variant = "vulkan" if chosen.strip().lower() == "vulkan" and _vulkan_supported() else "cpu"
     try:
-        import shutil
-        os.makedirs(LLAMA_DIR, exist_ok=True)
-        for name in os.listdir(src):
-            s = os.path.join(src, name)
-            if os.path.isfile(s):
-                shutil.copy2(s, os.path.join(LLAMA_DIR, name))
-    except OSError:
-        pass
+        from tools.fetch_llamacpp import ensure_runtime
+        ensure_runtime(version=PINNED_RUNTIME_VERSION, variant=variant,
+                       progress_callback=progress_callback)
+    except Exception as error:
+        raise RuntimeError(
+            f"未安装本地 AI 运行时，自动下载失败：{type(error).__name__}: {error}。"
+            "可手动下载并解压 AgentMinecraftLauncher-Windows-LocalAI-Runtime.zip 到启动器所在目录。"
+        ) from error
+
+
+def ensure_runtime_installed(gpu: str | None = None, progress_callback=None, *, manual: bool = False) -> bool:
+    """供下载入口调用：安装固定版本运行时并返回是否可用。"""
+    _ensure_llama_runtime(gpu, progress_callback, manual=manual)
+    return runtime_available(gpu)
 
 # 默认模型:xLAM 微调版 Q4_K_M(§8.1 拍板)
 DEFAULT_MODEL_ID = "qwen3.5-0.8b-xlam-q4km"
@@ -660,7 +699,7 @@ class GrammarToolEngine:
             if model_path is None:
                 import launcher_app.ai.model_registry as model_registry
                 model_path = model_registry.local_path(self.model_id)
-            _ensure_llama_runtime()
+            _ensure_llama_runtime(self.gpu)
             # 按设置/探测选 CPU 或 Vulkan 版 llama-server(两者是不同二进制,分目录共存)
             server_exe, backend = resolve_server_exe(self.gpu)
             self.backend = backend
