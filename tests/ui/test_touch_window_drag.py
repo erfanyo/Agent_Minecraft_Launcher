@@ -17,13 +17,15 @@ def test_touching_titlebar_drags_main_window(qtbot):
             app.processEvents()
         before = window.geometry()
         device = QTest.createTouchDevice()
-        QTest.touchEvent(window, device).press(0, QPoint(5, 20)).commit()
+        # Stay below the 30x22 top-left resize corner on Linux while still
+        # pressing inside the 40px title bar.
+        QTest.touchEvent(window, device).press(0, QPoint(5, 30)).commit()
         for _ in range(10):
             app.processEvents()
-        QTest.touchEvent(window, device).move(0, QPoint(65, 70)).commit()
+        QTest.touchEvent(window, device).move(0, QPoint(65, 80)).commit()
         for _ in range(10):
             app.processEvents()
-        QTest.touchEvent(window, device).release(0, QPoint(65, 70)).commit()
+        QTest.touchEvent(window, device).release(0, QPoint(65, 80)).commit()
         for _ in range(10):
             app.processEvents()
         assert window.geometry().topLeft() == before.topLeft() + QPoint(60, 50)

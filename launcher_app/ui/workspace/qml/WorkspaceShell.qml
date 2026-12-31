@@ -12,6 +12,9 @@ Item {
     property int sidePanelWidth: 360
     property string dropOverlayText: ""
     property bool resizeEnabled: false
+    signal resizeStartRequested(string edge)
+    signal resizeMoveRequested()
+    signal resizeEndRequested()
     property string pluginNoticeText: ""
     property string pluginNoticeEnableLabel: "启用插件"
     property string pluginNoticeLaterLabel: "暂不启用"
@@ -207,58 +210,58 @@ Item {
         MouseArea {
             x: 0; y: 0; width: 30; height: 22
             cursorShape: Qt.SizeFDiagCursor
-            onPressed: shell.resizeStart("tl")
-            onPositionChanged: if (pressed) shell.resizeMove()
-            onReleased: shell.resizeEnd()
+            onPressed: shell.resizeStartRequested("tl")
+            onPositionChanged: if (pressed) shell.resizeMoveRequested()
+            onReleased: shell.resizeEndRequested()
         }
         MouseArea {
             x: shell.width - 30; y: 0; width: 30; height: 22
             cursorShape: Qt.SizeBDiagCursor
-            onPressed: shell.resizeStart("tr")
-            onPositionChanged: if (pressed) shell.resizeMove()
-            onReleased: shell.resizeEnd()
+            onPressed: shell.resizeStartRequested("tr")
+            onPositionChanged: if (pressed) shell.resizeMoveRequested()
+            onReleased: shell.resizeEndRequested()
         }
         MouseArea {
             x: 0; y: shell.height - 30; width: 30; height: 30
             cursorShape: Qt.SizeBDiagCursor
-            onPressed: shell.resizeStart("bl")
-            onPositionChanged: if (pressed) shell.resizeMove()
-            onReleased: shell.resizeEnd()
+            onPressed: shell.resizeStartRequested("bl")
+            onPositionChanged: if (pressed) shell.resizeMoveRequested()
+            onReleased: shell.resizeEndRequested()
         }
         MouseArea {
             x: shell.width - 30; y: shell.height - 30; width: 30; height: 30
             cursorShape: Qt.SizeFDiagCursor
-            onPressed: shell.resizeStart("br")
-            onPositionChanged: if (pressed) shell.resizeMove()
-            onReleased: shell.resizeEnd()
+            onPressed: shell.resizeStartRequested("br")
+            onPositionChanged: if (pressed) shell.resizeMoveRequested()
+            onReleased: shell.resizeEndRequested()
         }
         MouseArea {
             x: 30; y: 0; width: Math.max(0, shell.width - 60); height: 4
             cursorShape: Qt.SizeVerCursor
-            onPressed: shell.resizeStart("t")
-            onPositionChanged: if (pressed) shell.resizeMove()
-            onReleased: shell.resizeEnd()
+            onPressed: shell.resizeStartRequested("t")
+            onPositionChanged: if (pressed) shell.resizeMoveRequested()
+            onReleased: shell.resizeEndRequested()
         }
         MouseArea {
             x: 30; y: shell.height - 9; width: Math.max(0, shell.width - 60); height: 9
             cursorShape: Qt.SizeVerCursor
-            onPressed: shell.resizeStart("b")
-            onPositionChanged: if (pressed) shell.resizeMove()
-            onReleased: shell.resizeEnd()
+            onPressed: shell.resizeStartRequested("b")
+            onPositionChanged: if (pressed) shell.resizeMoveRequested()
+            onReleased: shell.resizeEndRequested()
         }
         MouseArea {
             x: 0; y: 36; width: 9; height: Math.max(0, shell.height - 66)
             cursorShape: Qt.SizeHorCursor
-            onPressed: shell.resizeStart("l")
-            onPositionChanged: if (pressed) shell.resizeMove()
-            onReleased: shell.resizeEnd()
+            onPressed: shell.resizeStartRequested("l")
+            onPositionChanged: if (pressed) shell.resizeMoveRequested()
+            onReleased: shell.resizeEndRequested()
         }
         MouseArea {
             x: shell.width - 9; y: 36; width: 9; height: Math.max(0, shell.height - 66)
             cursorShape: Qt.SizeHorCursor
-            onPressed: shell.resizeStart("r")
-            onPositionChanged: if (pressed) shell.resizeMove()
-            onReleased: shell.resizeEnd()
+            onPressed: shell.resizeStartRequested("r")
+            onPositionChanged: if (pressed) shell.resizeMoveRequested()
+            onReleased: shell.resizeEndRequested()
         }
     }
 

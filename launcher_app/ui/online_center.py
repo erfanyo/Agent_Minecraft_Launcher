@@ -468,7 +468,7 @@ class OnlineCenterController:
 
     def window(self):
         host = getattr(self, "host", None)
-        if host is not None and hasattr(host, "window"):
+        if host is not None and host is not self and hasattr(host, "window"):
             return host.window()
         return self._root.window()
 

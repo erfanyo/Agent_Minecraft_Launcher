@@ -2,6 +2,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QWidget
 
 from launcher_app.servers import server_properties_io as sp_io
+from launcher_app.servers import server_properties as sp
 from launcher_app.servers.server_properties_ui import ServerPropertiesDialog, edit_server_properties
 
 
@@ -79,7 +80,7 @@ def test_dangerous_change_uses_inline_confirmation(hub, qtbot, tmp_path):
     dialog._on_save()
     assert not dialog._closing
     assert dialog.form.property('confirmPending') is True
-    assert 'level-name' in dialog.form.property('confirmText')
+    assert sp.label_for('level-name') in dialog.form.property('confirmText')
     assert sp_io.read_values(str(root))['level-name'] == 'world'
     dialog.form.setProperty('confirmPending', False)
     assert sp_io.read_values(str(root))['level-name'] == 'world'

@@ -54,6 +54,8 @@ def as_list(value):
 def test_instance_details_is_one_shared_quick_scene(qtbot, qapp, tmp_path, monkeypatch, request):
     monkeypatch.setattr("launcher_app.extensions.plugin_manager.instance_sections_for",
                         lambda predicate: [])
+    monkeypatch.setattr("launcher_app.ui.screenshot_gallery.load_settings",
+                        lambda: {"version_isolation": True})
     record = make_instance(tmp_path, "demo", memory=3)
     manager = InstanceManagerDialog(record, str(tmp_path))
     request.addfinalizer(manager.deleteLater)

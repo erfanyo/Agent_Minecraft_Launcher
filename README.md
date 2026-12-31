@@ -1,14 +1,14 @@
 # Agent Minecraft Launcher · AMCL
 
-[下载 v1.2.0](https://github.com/erfanyo/Agent_Minecraft_Launcher/releases/tag/v1.2.0) · [简明更新说明](RELEASE_NOTES_1.2.0.md) · [技术更新日志](CHANGELOG.md) · [构建说明](BUILDING.md)
+[下载 v2.0.0](https://github.com/erfanyo/Agent_Minecraft_Launcher/releases/tag/v2.0.0) · [简明更新说明](RELEASE_NOTES_2.0.0.md) · [技术更新日志](CHANGELOG.md) · [构建说明](BUILDING.md)
 
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
 
 **能启动 Minecraft，也能帮你处理 Mod、实例和报错的 AI 启动器。** 常规模式保留完整的启动器操作；AI 模式把会话放在主窗口，两个模式共享实例、下载和设置。
 
-## 1.2.0 正式版
+## 2.0.0 正式版
 
-补上身为 MC 启动器的最大短板：CurseForge 正式接入。新增整合包补齐接续、持久缺文件提醒、原包保留和语言包预览；详见 [1.2.0 更新说明](RELEASE_NOTES_1.2.0.md)。
+全 QML 新底盘：主窗口、AI 侧栏、设置中心、皮肤画板与各工作区页面统一到 QML 场景；旧 QQuickWidget 兼容层已移除。自定义配色实时刷新，菜单/下拉框/悬停提示统一主题，七种语言包补齐，本地 AI 支持在设置里自动下载固定版本（llama.cpp b10590 + Qwen3.5-0.8B xLAM）；详见 [2.0.0 更新说明](RELEASE_NOTES_2.0.0.md)。
 
 ## 下载
 
@@ -17,9 +17,9 @@
 | Windows 标准版 | `AgentMinecraftLauncher.exe` | 双击运行；启动器会在旁边按需创建 `AMCL` 数据文件夹。 |
 | Linux x86_64 | `AgentMinecraftLauncher-linux-x86_64.tar.gz` | 解压后运行包内的 `AgentMinecraftLauncher`。 |
 
-本轮暂不提供预装本地 AI 模型 ZIP，本地模型功能保留。
+标准版不内置 llama.cpp 或模型文件；可在设置 → AI 助手 → 模型管理里开启「自动下载本地 AI 组件」，下载当前固定版本运行环境与模型；也可手动解压可选运行包，或连接 LM Studio / Ollama。
 
-安装包与 `SHA256SUMS` 校验文件见 [v1.2.0 Release](https://github.com/erfanyo/Agent_Minecraft_Launcher/releases/tag/v1.2.0)。macOS 已运行源码 CI 测试，当前没有 macOS 安装包。
+安装包与 `SHA256SUMS` 校验文件见 [v2.0.0 Release](https://github.com/erfanyo/Agent_Minecraft_Launcher/releases/tag/v2.0.0)。macOS 已运行源码 CI 测试，当前没有 macOS 安装包。
 
 > 本项目采用 [GNU GPL-3.0-only](LICENSE) 许可。Windows 包没有商业代码签名证书；GPG 签名用于验证来源，不能消除 SmartScreen 提示。
 
@@ -83,9 +83,9 @@
 
 ## 🚀 快速开始
 
-1. 在上方表格选择与你的系统对应的包，从 [v1.2.0 Release](https://github.com/erfanyo/Agent_Minecraft_Launcher/releases/tag/v1.2.0) 下载。
-2. Windows 标准版直接运行 exe；本地 AI 版先解压 ZIP；Linux 版解压 tar.gz 后运行包内程序。
-3. 在首次引导中选好游戏目录和登录方式。AI 可选填 API Key，或使用预装本地 AI 版。
+1. 在上方表格选择与你的系统对应的包，从 [v2.0.0 Release](https://github.com/erfanyo/Agent_Minecraft_Launcher/releases/tag/v2.0.0) 下载。
+2. Windows 标准版直接运行 exe；Linux 版解压 tar.gz 后运行包内程序。
+3. 在首次引导中选好游戏目录和登录方式。AI 可选填 API Key，或在设置中下载内置本地模型，或连接 LM Studio / Ollama。
 
 ### Rust 版 MC（Horizon，实验性）
 
@@ -257,7 +257,7 @@ python main.py
 
 ## 📋 更新日志
 
-玩家版见 [v1.2.0 更新说明](RELEASE_NOTES_1.2.0.md)；完整技术版见 [CHANGELOG.md](CHANGELOG.md)。
+玩家版见 [v2.0.0 更新说明](RELEASE_NOTES_2.0.0.md)；完整技术版见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 🔄 自动更新
 

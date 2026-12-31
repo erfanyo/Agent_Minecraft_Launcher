@@ -11,7 +11,9 @@
 > 说明:早期开发历史在本地重装系统时丢失,故 v0.2.0 起汇总记录全部已实现功能,
 > 后续版本只记录增量。
 
-## [Unreleased]
+## [v2.0.0] - 2026-12-31
+
+2.0.0 正式版：完成全 QML 迁移，统一主题/菜单/悬停提示，补齐七种语言包，并加入固定版本的本地 AI 自动下载。本轮本地验证：单测 1059 passed / 1 skipped / 70 subtests passed；界面回归 393 passed。详见下方分类记录与 `RELEASE_NOTES_2.0.0.md`。
 
 ### QML 全量迁移
 
@@ -49,7 +51,7 @@
 
 - 七个语言包（en / ja / ko / fr / es / ru / ar）各补齐 80 条缺失的 UI 翻译（共 560 条），对当前 1383 条目录字符串实现 100% 覆盖（`test_language_pack` 11 项通过）。初译使用本地 LM Studio `hy-mt2-7b`，并对容易失真的界面词做了人工修正：Yes to All / No to All、Abort、Discard、Apply、Save anyway、火绒 → Huorong、AI 窗口贴到主窗口外侧、补齐 CurseForge 文件、整合包安全提示、条目计数等；自动下载新增的 3 条界面文案也同步补进七种语言。
 - 修复两个既有单测夹具：`test_instance_refresh` 的 owner 桩补上 `_dialog_parent()`；`test_online_settings` 的插件页从已废弃 QWidget builder 改为 `QmlPage` + `QmlPageBuilder`，用 setup 回调验证只构建一次。test_ai_quick_chat 原有的 `native_rows_and_preserves_selection` 失败也随 QML 转换恢复通过。
-- 本地验证：`tests/unit` 1058 passed / 1 skipped / 70 subtests passed；`tests/ui` 388 passed / 5 个既有失败（`test_instance_details_quick`、`test_online_recommendation`×2、`test_server_export_page`、`test_server_properties_page`，失败集与迁移前基线一致）。GitHub Actions 上既有失败多为英文环境断言中文等环境差异；本轮修复的语言包 7 项与上述 2 个单测夹具已覆盖其中 9 项，完整 CI 结果待推送后复跑。
+- 本地验证：`tests/unit` 1059 passed / 1 skipped / 70 subtests passed；`tests/ui` 393 passed。GitHub Actions 上既有失败多来自英文 runner 断言中文等环境差异；本轮修复了 7 项语言包、2 个单测夹具、实例详情测试读取本机设置的问题，并把 CI 测试语言固定为中文（`AMCL_LANGUAGE=zh`）。同时修复 5 项迁移后界面回归：联机页 `window()` 自递归、触摸拖动标题栏被 Linux 缩放层拦截且缩放层调用未定义函数、服务端导出准备确认取消后任务未标记取消、服务端属性危险项确认文案的断言仍查原始键名。三平台完整结果见 GitHub Actions。
 
 ### 修复
 

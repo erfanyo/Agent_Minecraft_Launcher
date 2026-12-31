@@ -41,6 +41,9 @@ class WorkspaceShell(QuickWindowSurface):
             lambda: self.plugin_notice_decided.emit(False))
         self._root.pluginNoticeLater.connect(
             lambda: self.plugin_notice_decided.emit(True))
+        self._root.resizeStartRequested.connect(self.resizeStart)
+        self._root.resizeMoveRequested.connect(self.resizeMove)
+        self._root.resizeEndRequested.connect(self.resizeEnd)
 
     def create_page(self, component: str, properties: dict | None = None, *,
                     name: str | None = None, fill: bool = True):

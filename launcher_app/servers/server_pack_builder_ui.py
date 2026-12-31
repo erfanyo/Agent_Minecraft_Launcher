@@ -132,6 +132,9 @@ class ServerPackBuilderDialog(QObject):
         if hub and task_id and hub.cancel_confirmation(task_id):
             hub.finish_task(task_id, 'cancelled', '已取消，准备目录保留。')
             return
+        if hub and task_id and self.root.property("confirmPending"):
+            self._confirm_ready_choice("cancel")
+            return
         if self._test_active and self._test_center is not None:
             self.root.setProperty("canCancel", False)
             self._test_center.interrupt_repair_test()
@@ -286,6 +289,11 @@ class ServerPackBuilderDialog(QObject):
         if key == "cancel":
             self._workflow_active = False
             self.root.setProperty("message", t('已取消等待确认，准备目录保留。'))
+            from launcher_app.ui.task_center import task_center_for
+            hub = task_center_for(self)
+            task_id = getattr(self, '_status_task_id', None)
+            if hub and task_id:
+                hub.finish_task(task_id, 'cancelled', '已取消等待确认，准备目录保留。')
         elif key == "test":
             if result is not None:
                 self._import_for_test(result)
