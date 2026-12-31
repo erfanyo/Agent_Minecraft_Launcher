@@ -80,15 +80,18 @@ jobs:
       - name: Run full test suite
         env:
           QT_QPA_PLATFORM: offscreen
+          AMCL_LANGUAGE: zh
         run: python -m pytest tests/unit -v --junitxml=.tmp/unit-test-results.xml
       - name: Run Qt UI interaction tests
         env:
           QT_QPA_PLATFORM: offscreen
+          AMCL_LANGUAGE: zh
         run: python -m pytest tests/ui --junitxml=.tmp/ui-test-results.xml
       - name: Run Qt UI tests at 150 percent scaling
         env:
           QT_QPA_PLATFORM: offscreen
           QT_SCALE_FACTOR: '1.5'
+          AMCL_LANGUAGE: zh
         run: python -m pytest tests/ui --ui-artifacts=.tmp/ui-test-artifacts-highdpi --junitxml=.tmp/ui-test-results-highdpi.xml
       - name: Upload UI test diagnostics
         if: always()

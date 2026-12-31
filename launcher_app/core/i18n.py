@@ -26,6 +26,9 @@ PACK_DIR = ""   # 在 load_packs_from_dir 前为 None;main 启动时 fill
 
 def detect_system_language() -> str:
     """检测系统语言:中文系统 → zh,其他 → en"""
+    override = (os.environ.get("AMCL_LANGUAGE") or "").strip().lower()
+    if override in ("zh", "en"):
+        return override
     try:
         code = (locale.getdefaultlocale()[0] or "").lower()
     except Exception:

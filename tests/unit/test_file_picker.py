@@ -13,7 +13,7 @@ def test_split_filters_accepts_native_filter_strings():
     assert file_picker._split_filters('') == []
 
 
-def test_pick_file_uses_quick_dialog_and_normalizes_the_chosen_url(monkeypatch):
+def test_pick_file_uses_quick_dialog_and_normalizes_the_chosen_url(monkeypatch, tmp_path):
     from launcher_app.ui.workspace import quick_dialog
 
     saved = {}
@@ -33,6 +33,8 @@ def test_pick_file_uses_quick_dialog_and_normalizes_the_chosen_url(monkeypatch):
         picked = Signal()
         dismiss = Signal()
 
+    chosen = tmp_path / 'picked.png'
+
     class FakeDialog:
         def __init__(self, parent, component, title, size, properties):
             saved.update(component=component, title=title, size=size,
@@ -46,7 +48,7 @@ def test_pick_file_uses_quick_dialog_and_normalizes_the_chosen_url(monkeypatch):
             pass
 
         def exec(self):
-            self.content.picked.emit([QUrl.fromLocalFile(r'C:\tmp\picked.png')])
+            self.content.picked.emit([QUrl.fromLocalFile(str(chosen))])
             return 1
 
         def deleteLater(self):
@@ -56,7 +58,7 @@ def test_pick_file_uses_quick_dialog_and_normalizes_the_chosen_url(monkeypatch):
     monkeypatch.setattr(file_picker, '_owner_window', lambda _parent: object())
     path = file_picker.pick_file(
         None, '选文件', r'C:\tmp', '图片 (*.png);;所有文件 (*)')
-    assert path == os.path.normpath(r'C:\tmp\picked.png')
+    assert path == os.path.normpath(str(chosen))
     assert saved['component'] == 'FilePicker.qml'
     assert saved['properties']['filters'] == ['图片 (*.png)', '所有文件 (*)']
     assert saved['properties']['folderMode'] is False

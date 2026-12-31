@@ -62,6 +62,15 @@ def test_audit_rejects_added_or_removed_placeholders():
     assert not audit(entries, {'已保存 {name}': 'Saved {name}'})['placeholder_mismatches']
 
 
+def test_system_language_env_override_for_test_runners(monkeypatch):
+    monkeypatch.setenv('AMCL_LANGUAGE', 'zh')
+    assert i18n.detect_system_language() == 'zh'
+    monkeypatch.setenv('AMCL_LANGUAGE', 'en')
+    assert i18n.detect_system_language() == 'en'
+    monkeypatch.setenv('AMCL_LANGUAGE', 'other')
+    assert i18n.detect_system_language() in ('zh', 'en')
+
+
 @pytest.mark.parametrize('language', ['ja', 'ko', 'fr', 'es', 'ru', 'ar'])
 def test_expanded_packs_cover_registered_sources(language, isolated_i18n):
     data = json.loads((ROOT / f'languages/{language}.json').read_text(encoding='utf-8'))
