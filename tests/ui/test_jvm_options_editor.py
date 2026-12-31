@@ -8,7 +8,16 @@ pytestmark = pytest.mark.ui
 
 
 def click(widget, name):
-    QTest.qWait(20)
+    # Expanding changes the window's fixed height. Let the resize settle before
+    # mapping a control to scene coordinates, otherwise high-DPI runs such as
+    # macOS at 150% can click against a stale geometry.
+    previous_height = None
+    for _ in range(50):
+        QTest.qWait(20)
+        height = widget.height()
+        if height == previous_height:
+            break
+        previous_height = height
     control = widget.rootObject().findChild(QObject, name)
     QTest.mouseClick(widget, Qt.LeftButton, pos=control.mapToScene(control.boundingRect().center()).toPoint())
 
