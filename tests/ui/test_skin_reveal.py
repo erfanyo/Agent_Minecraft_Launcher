@@ -33,19 +33,18 @@ def test_skin_editor_enter_and_leave_use_circular_reveal(qtbot, capfd):
         assert 0 < shell.property("skinRevealRadius")
         assert shell.property("skinRevealOpening") is True
         assert shell.property("skinRevealImage").startswith("file:")
-        QTest.qWait(320)
-        assert shell.property("skinRevealActive") is False
+        # Reveal waits for screenshot decode (up to 150ms) before its 360ms
+        # animation; under full-suite load fixed sleeps race with completion.
+        qtbot.waitUntil(lambda: shell.property("skinRevealActive") is False, timeout=1500)
         assert shell.property("skinRevealImage") == ""
 
         page.leave()
-        QTest.qWait(100)
-        assert window.main_tabs.currentWidget() is home
-        assert shell.property("skinRevealActive") is True
+        qtbot.waitUntil(lambda: window.main_tabs.currentWidget() is home
+                        and shell.property("skinRevealActive") is True, timeout=1000)
         assert shell.property("skinRevealRadius") > 0
         assert shell.property("skinRevealOpening") is False
-        QTest.qWait(260)
+        qtbot.waitUntil(lambda: shell.property("skinRevealActive") is False, timeout=1500)
         assert window.main_tabs.currentWidget() is home
-        assert shell.property("skinRevealActive") is False
         assert shell.property("skinRevealRadius") == 0
         _stdout, stderr = capfd.readouterr()
         assert "TypeError" not in stderr

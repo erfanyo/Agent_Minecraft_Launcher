@@ -3,6 +3,13 @@
   "name": "English (preview)",
   "lang": "en",
   "pack": {
+    "尚未启动实例": "No instance running",
+    "更新失败：社区源连接超时或网络不稳定，请点击重试。": "Update failed: community source connection timed out or network is unstable. Please click retry.",
+    "正在加载社区资源… 网络较慢时请稍候": "Loading community resources… please wait a moment on slow networks",
+    "游戏与服务端运行中": "Game and server running",
+    "游戏：尚未启动\n服务端：尚未启动": "Game: not running\nServer: not running",
+    "社区资源暂时没加载出来": "Community resources could not be loaded right now",
+    "连接社区平台（Modrinth / CurseForge）超时或网络不稳定。可点击重试，或在右上角切换来源后重试。": "Connection to community platforms (Modrinth / CurseForge) timed out or the network is unstable. You can retry, or switch the source in the top-right corner and try again.",
     "已复制": "Copied",
     "加载中…": "Loading…",
     "新建": "New",

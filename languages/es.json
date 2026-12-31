@@ -5,6 +5,13 @@
   "stage": "preview",
   "translation_source": "LM Studio hy-mt2-7b; protected content validated; sampled and screenshot-reviewed; native-speaker review still needed",
   "pack": {
+    "尚未启动实例": "Ninguna instancia en ejecución",
+    "更新失败：社区源连接超时或网络不稳定，请点击重试。": "Error al actualizar: la conexión con la fuente comunitaria agotó el tiempo de espera o la red no es estable. Haz clic en Reintentar.",
+    "正在加载社区资源… 网络较慢时请稍候": "Cargando recursos de la comunidad… espera un momento si la red es lenta",
+    "游戏与服务端运行中": "Juego y servidor en ejecución",
+    "游戏：尚未启动\n服务端：尚未启动": "Juego: no iniciado\nServidor: no iniciado",
+    "社区资源暂时没加载出来": "Los recursos de la comunidad no se pudieron cargar por ahora",
+    "连接社区平台（Modrinth / CurseForge）超时或网络不稳定。可点击重试，或在右上角切换来源后重试。": "La conexión con las plataformas comunitarias (Modrinth / CurseForge) agotó el tiempo de espera o la red no es estable. Puedes reintentar o cambiar la fuente arriba a la derecha y volver a intentarlo.",
     "已复制": "Copiado",
     "加载中…": "Cargando…",
     "新建": "Nuevo",

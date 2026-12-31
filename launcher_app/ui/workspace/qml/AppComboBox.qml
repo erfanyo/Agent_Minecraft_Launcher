@@ -130,16 +130,12 @@ ComboBox {
                                                : Qt.alpha(control.palette.text, 0.22)
         }
 
+        // Open animation only: closing must be synchronous so popup.visible and
+        // onClosed stay consistent with the toggle guard (no delayed-close reopen).
         enter: Transition {
             ParallelAnimation {
                 NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 140; easing.type: Easing.OutCubic }
                 NumberAnimation { property: "scale"; from: 0.88; to: 1; duration: 210; easing.type: Easing.OutCubic }
-            }
-        }
-        exit: Transition {
-            ParallelAnimation {
-                NumberAnimation { property: "opacity"; from: 1; to: 0; duration: control._themeColors && control._themeColors.motion === false ? 0 : 130; easing.type: Easing.InCubic }
-                NumberAnimation { property: "scale"; from: 1; to: 0.95; duration: control._themeColors && control._themeColors.motion === false ? 0 : 130; easing.type: Easing.InCubic }
             }
         }
     }
