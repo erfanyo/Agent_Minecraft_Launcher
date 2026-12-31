@@ -13,12 +13,43 @@
 
 ## [Unreleased]
 
+### QML 全量迁移
+
+- 删除 `launcher_app/ui/workspace/quick_surface.py` 与 `QuickSurface(QQuickWidget)` 兼容层；`launcher_app/`、`settings/` 生产代码不再导入 `QtQuickWidgets` / `QQuickWidget`。此前剩余的 38 个 wrapper 类（PopupCard、StatusBubble、DownloadIndicator、PinHighlight、SkinStudio、FramelessTitleBar、SharedWallpaperSurface/ChatView/ChatWorkspace、TaskTabs 等）与 11 处独立窗口宿主全部转为 `QuickWindow(QQuickView)`；`legacy_resource_browser` 复用生产 `ResourceBrowserQmlController` + `ResourceBrowserPage.qml`，`legacy_server_center` 自托管 `ServerWorkspace.qml`。
+- `QuickWindow` 兼容垫片补齐 `setWindowTitle/windowTitle`、`setWindowModality`、`move`、`close`（含 delete-on-close）、`setToolTip`、`setFixed*/setMinimum*`、`sizePolicy/sizeHint/updateGeometry`、`grab/grabFramebuffer`、`fontMetrics`、`parentWidget/isAncestorOf`、`mapToGlobal/mapFromGlobal/mapTo`、`geometry/rect/setGeometry`、`testAttribute`、`activateWindow`、`setWindowOpacity`、`setAcceptDrops`、`show_inline_notice` 等，兼容现有控制器而不引入 QWidget 宿主。
+- 通知与确认统一走 QML：删除无调用方的 `_local_card`，`inline_notice` / `action_question` 统一走 `_quick_notice`；`action_question` 确认卡为共享 QML 内联/浮层流程；`_on_action_confirm_ui` 兼容 `QWidget.createWindowContainer` 包装的 Quick 场景。
+- 老第三方 QWidget 插件保留独立窗口补丁：新增 `LegacyWidgetPage` / `LegacyWidgetPageBuilder`，`plugin_manager._page_builder` 接受外部 QWidget 工厂，主标签页循环用独立 `QMainWindow` 承载，不再把 QWidget 页塞进共享 QML 场景；旧插件可通过 QML 按钮占位页唤起。
+- 测试基础设施同步迁移：`tests/ui/conftest.py` 的 hub 改为 `WorkspaceShell()` + `DownloadIndicatorScene`；UI 交互测试从离屏 QTest 输入改为信号驱动（`dismiss.emit` / `choose` / `clicked.emit` / `partChosen.emit` / `setProperty` 等）；恢复此前跳过的 EmbeddedTaskTabs、SkinPage（`SkinPageScene` + `ShellPageHost` harness）与 QDockWidget 相关的 8 个 UI 测试；QDockWidget legacy harness 改用 `QWidget.createWindowContainer(QQuickView)`；`test_details_overlay` 改用 `_TabHost` 桩；`test_quick_instance_library` 弹层测试改验 popup 高度与 `activated` 选择契约；`QuickWindow` 补 `testAttribute` 垫片。
+- 迁移期间的兼容修复：`AccountCard.qml` 的 `menu.onClosed` 防抖（修复 Popup.Window 鼠标关闭竞态）；DragPin 改用 QWindow `position` 属性动画；`_QmlItemProxy` 增强（isHidden/setToolTip/mapTo/parentWidget/geometry）；`guide_overlay._focus_rect` 的 menu 分支兼容 QQuickView；`NativeTaskTabs._add_widget` 支持 QQuickView host；`TaskCenter.eventFilter` 接受 QWindow 鼠标事件；修复 `instance_manager.QtWidget`、`legacy_resource_browser.PopupCard`、`jvm_options_editor.editor` 三个潜伏导入问题。
+
+### 主题、菜单与悬停提示
+
+- 自定义配色实时刷新：`ui_style.refresh_theme()` 现在同时调用 `quick_theme.refresh_surfaces()`；`refresh_surfaces()` 跳过已销毁 surface；`WorkspaceShell.syncPageColors` 同时同步主标签页、侧栏页（AI 聊天）与标题栏，修复改配色后 QML 图标颜色、选中/悬停打底色（含 AI 侧栏和标题栏）不跟随的问题。
+- 新增共享 `AppMenu.qml` / `AppMenuItem.qml`，`AppComboBox.qml` 默认从最近带 `colors` 的祖先取主题 palette（实例显式 palette 仍可覆盖）；统一按登录账号菜单标准：弹层 `content_panel` 底、`panel_border` 边、圆角 9；菜单项高 34、圆角 6、高亮/悬停 `alpha(accent, 0.14)`。迁移未主题化的 AiChatMessage、AiComposer、InstanceConnection、JavaSettings、ResourceBookmarks（含子菜单与输入弹层）、ResourceFavorite、ServerList、HomeAction、InstanceResources、SkinImport 菜单；CloudCredentials、ResourceConstraints、ResourceFileChoice、ResourceFileFilters、ResourceOrdering、StorageSelector、Terracotta 的 `palette.window` 统一为 `content_panel`，并同步 ResourceConstraints 弹层高度计算。
+- 新增共享 `AppToolTip.qml`（`content_panel` 底、`panel_border` 边、圆角 6、`colors.text` 文字），`ActionButton` 增加 `tipText` / `tipEnabled`，`AppMenuItem` 增加 `tipText`；34 个 QML 文件里的附着式 `ToolTip.*` 全部迁移为统一主题提示，`ActionButton` 默认的文本截断提示也走同一套样式。
+- 修复“启动游戏”上方 HomeAction 展开按钮悬停空白气泡：`_HomeActionQml.setToolTip` 之前只保存 Python 字段、未写入 QML，现写入 `tipText`；展开箭头在 `moreLabel` 为空时回退主按钮提示文本，两者都为空不显示提示；悬停箭头时只显示箭头提示，不再与主按钮重复弹两个气泡；`Accessible.name` 同步回退。
+- 新增/补充回归测试：`tests/ui/test_shared_theme_controls.py`（共享控件与 ToolTip 主题色、HomeAction 提示文本）、`test_workspace_shell_quick.py::test_theme_refresh_updates_main_and_side_pages`、`test_settings_center_quick.py::test_custom_colors_retheme_refreshes_qml_surfaces`。
+
+### 本地 AI
+
+- 设置 → AI 助手 → 模型管理 → 内置模型卡片新增「自动下载本地 AI 组件」开关（配置键 `ai_local_auto_download`，默认开启），并显示当前固定版本说明与“不自动升级，以后可手动更新或改用 LM Studio”的提示。
+- 当前固定版本：llama.cpp 运行时 `b10590`（CPU 版；`ai_local_gpu` 选 Vulkan 时取 Vulkan 版）+ 内置模型 `qwen3.5-0.8b-xlam-q4km`（Qwen3.5-0.8B xLAM，Q4_K_M）。首次使用内置本地模型时，后台先下载运行环境（显示阶段说明），再下载模型（带进度）；下载完成后即可本地使用。手动「下载模型」按钮也会补齐缺失运行时。
+- 运行时自动安装由 `tools/fetch_llamacpp.py::ensure_runtime` 完成：只拉取固定版本对应平台的 GitHub release 资产，校验 `ASSET_SHA256` 后解压 `llama-server` 与依赖；保留旧整包内置运行时的复制兼容路径；失败时提示自动下载失败并保留手动解压 `AgentMinecraftLauncher-Windows-LocalAI-Runtime.zip` 的兜底说明。模型仍按下载策略走 `hf-mirror.com` 优先 → `huggingface.co` 兜底，并校验 SHA256。标准版 exe 依然不内置 llama.cpp / GGUF。
+- `GrammarToolEngine.start` 在运行时缺失且允许自动下载时会自动补齐固定版本运行时；`assistant` 的本地模型就绪判断同时检查模型与运行时，`local_status` 与下载进度弹窗同步反映状态；模型卡片状态按“模型 + 运行时”共同判断。PyInstaller 两份 spec 显式收集 `tools.fetch_llamacpp`。
+- 新增回归测试：`tests/unit/test_local_runtime_install.py`（固定版本与下载行为、自动开关/手动覆盖、SHA256 校验与临时包清理）与 `test_model_profiles.py::test_auto_download_setting_roundtrip_and_emits_change`。
+
+### 多语言与测试
+
+- 七个语言包（en / ja / ko / fr / es / ru / ar）各补齐 80 条缺失的 UI 翻译（共 560 条），对当前 1383 条目录字符串实现 100% 覆盖（`test_language_pack` 11 项通过）。初译使用本地 LM Studio `hy-mt2-7b`，并对容易失真的界面词做了人工修正：Yes to All / No to All、Abort、Discard、Apply、Save anyway、火绒 → Huorong、AI 窗口贴到主窗口外侧、补齐 CurseForge 文件、整合包安全提示、条目计数等；自动下载新增的 3 条界面文案也同步补进七种语言。
+- 修复两个既有单测夹具：`test_instance_refresh` 的 owner 桩补上 `_dialog_parent()`；`test_online_settings` 的插件页从已废弃 QWidget builder 改为 `QmlPage` + `QmlPageBuilder`，用 setup 回调验证只构建一次。test_ai_quick_chat 原有的 `native_rows_and_preserves_selection` 失败也随 QML 转换恢复通过。
+- 本地验证：`tests/unit` 1058 passed / 1 skipped / 70 subtests passed；`tests/ui` 388 passed / 5 个既有失败（`test_instance_details_quick`、`test_online_recommendation`×2、`test_server_export_page`、`test_server_properties_page`，失败集与迁移前基线一致）。GitHub Actions 上既有失败多为英文环境断言中文等环境差异；本轮修复的语言包 7 项与上述 2 个单测夹具已覆盖其中 9 项，完整 CI 结果待推送后复跑。
+
 ### 修复
 
 - 修复新版首页微软正版登录报 `QObject.__init__` 参数类型错误；正版/离线登录方式菜单改为新版深色样式，支持再次点击收回与触屏单击展开，账号内联确认改为浮层，不再挤压首页排版。
 - 修复设置页滚动时下拉菜单停留在原地的问题：滚动时自动关闭设置页内的弹出菜单。
 - 修复 AI 浮窗边缘缩放报 `QQuickView has no attribute windowHandle`；悬浮球启动后不再误显示 1 个进行中任务。
-- 启动主路径进一步减少 QtWidgets 依赖：`settings`、`os_platform`、`launcher_app` 不再直接 import QtWidgets，主要旧 QuickSurface 包装改为按需加载（遗留 QuickSurface/QQuickWidget 路径仍保留）。
+- 启动主路径完成全 QML 化：`settings`、`os_platform`、`launcher_app` 主路径不再依赖 QtWidgets 旧宿主；遗留 `QuickSurface`/`QQuickWidget` 兼容层及 `quick_surface.py` 已删除，详见上方“QML 全量迁移”。
 - 修复进入下载资源收藏夹时报 `NameError: FavoriteBrowser is not defined`；收藏夹控制器改用自身实现，不再引用已移除的旧 QWidget 包装。
 - 皮肤编辑器进入、退出增加围绕登录卡皮肤按钮的圆形展开/收回动画；底层页面在动画中作为背景保留。
 - 修复皮肤编辑器退出动画结束时对 QML 按钮调用 `setFocus(Qt.OtherFocusReason)` 报类型错误。
