@@ -11,15 +11,22 @@ from launcher_app.extensions.skill_manager import SkillManagerDialog
 
 class WorkspacePanels:
     def open_skin_editor(self,button):
-        from launcher_app.ui.skin_studio.page import SkinPageScene
+        from launcher_app.ui.skin_studio.page import SkinPageScene, _capture_window_shot
         from launcher_app.ui.skin_studio.scene_config import scene_config
+        from launcher_app.ui.ui_anim import is_animations_enabled
+        shot, shot_path = ("", "")
+        if self.main_tabs.currentWidget() is not getattr(self, "skin_page", None) and is_animations_enabled():
+            # Grab before attaching a fresh SkinStudio scene: on Windows RHI,
+            # grabWindow() deadlocks with the render thread when newly mounted
+            # QQuickPaintedItems have not rendered a frame yet.
+            shot, shot_path = _capture_window_shot(self)
         if not hasattr(self,"skin_page"):
             page_root = self.workspace_shell.create_page(
                 "SkinStudio.qml", {"config": scene_config()}, name="skin")
             self.skin_page = SkinPageScene(self, page_root, self)
             self.main_tabs.add_scene_page(self.skin_page, "skin", "", nav=False)
         if self.main_tabs.currentWidget() is not self.skin_page:
-            self.skin_page.enter(button)
+            self.skin_page.enter(button, shot=shot, shot_path=shot_path)
 
     def open_settings(self, tab: str | None = None):
         """在主窗口中打开两种模式共用的设置页。"""

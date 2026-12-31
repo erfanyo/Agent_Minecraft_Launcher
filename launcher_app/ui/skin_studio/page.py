@@ -2,11 +2,27 @@
 import math
 import os
 import tempfile
+import time
 import uuid
-from PySide6.QtCore import (QObject, QTimer, Qt, QPointF, QUrl, QPropertyAnimation,
+from PySide6.QtCore import (QAbstractAnimation, QObject, QTimer, Qt, QPointF, QUrl, QPropertyAnimation,
                             QEasingCurve)
 from launcher_app.ui.ui_anim import is_animations_enabled
 from .studio import SkinStudio, SkinStudioScene
+
+
+def _capture_window_shot(launcher):
+    """Grab the current window to a temporary PNG for the reveal animation."""
+    try:
+        image = launcher.grabWindow()
+    except (AttributeError, RuntimeError, TypeError):
+        return "", ""
+    if image is None or image.isNull():
+        return "", ""
+    path = os.path.join(tempfile.gettempdir(),
+                        "amcl-skin-reveal-" + uuid.uuid4().hex + ".png")
+    if not image.save(path):
+        return "", ""
+    return QUrl.fromLocalFile(path).toString(), path
 
 
 class CircleReveal(QObject):
@@ -84,6 +100,10 @@ class SkinPageScene(SkinStudioScene):
         self._reveal_serial = 0
         self._reveal_shot_url = ""
         self._reveal_shot_path = ""
+        self._reveal_ready_timer = QTimer(self)
+        self._reveal_ready_timer.setInterval(16)
+        self._reveal_ready_timer.timeout.connect(self._try_start_reveal_animation)
+        self._reveal_wait_deadline = 0.0
 
     def sync_context(self,*_):
         w=self.launcher
@@ -92,12 +112,16 @@ class SkinPageScene(SkinStudioScene):
         w.ai_dock.set_skin_editor(self if active else None)
         w.dl_indicator.raise_()
 
-    def enter(self,button):
+    def enter(self,button,shot="",shot_path=""):
         w=self.launcher
         self._cancel_reveal()
         self.origin=button
         self.previous=w.main_tabs.currentWidget()
-        shot = self._capture_reveal_shot() if is_animations_enabled() else ""
+        if shot:
+            self._reveal_shot_path = shot_path
+            self._reveal_shot_url = shot
+        elif is_animations_enabled():
+            shot = self._capture_reveal_shot()
         w.main_tabs.setCurrentWidget(self)
         root = self.rootObject()
         root.forceActiveFocus()
@@ -152,25 +176,19 @@ class SkinPageScene(SkinStudioScene):
 
     def _cancel_reveal(self):
         self._reveal_serial += 1
+        self._reveal_ready_timer.stop()
         if self._reveal_animation is not None:
             self._reveal_animation.stop()
             self._reveal_animation = None
         self._clear_reveal()
 
     def _capture_reveal_shot(self):
-        try:
-            image = self.launcher.grabWindow()
-        except (AttributeError, RuntimeError, TypeError):
-            return ""
-        if image is None or image.isNull():
-            return ""
-        path = os.path.join(tempfile.gettempdir(),
-                            "amcl-skin-reveal-" + uuid.uuid4().hex + ".png")
-        if not image.save(path):
+        url, path = _capture_window_shot(self.launcher)
+        if not url:
             return ""
         self._reveal_shot_path = path
-        self._reveal_shot_url = QUrl.fromLocalFile(path).toString()
-        return self._reveal_shot_url
+        self._reveal_shot_url = url
+        return url
 
     def _reveal_center(self, button):
         shell = self._reveal_shell()
@@ -214,7 +232,32 @@ class SkinPageScene(SkinStudioScene):
             on_finished()
 
         animation.finished.connect(finished)
-        animation.start()
+        # Wait until the screenshot is decoded so the reveal doesn't flash an
+        # unpainted frame before starting. Cap the wait so slow IO never stalls.
+        self._reveal_wait_deadline = time.monotonic() + 0.15
+        self._try_start_reveal_animation()
+
+    def _reveal_shot_ready(self):
+        shell = self._reveal_shell()
+        if shell is None:
+            return True
+        try:
+            value = shell.property("skinRevealShotReady")
+            return True if value is None else bool(value)
+        except RuntimeError:
+            return True
+
+    def _try_start_reveal_animation(self):
+        animation = self._reveal_animation
+        if animation is None:
+            self._reveal_ready_timer.stop()
+            return
+        if self._reveal_shot_ready() or time.monotonic() >= self._reveal_wait_deadline:
+            self._reveal_ready_timer.stop()
+            if animation.state() == QAbstractAnimation.State.Stopped:
+                animation.start()
+        elif not self._reveal_ready_timer.isActive():
+            self._reveal_ready_timer.start()
 
     def _finish_reveal_open(self):
         self._clear_reveal()

@@ -378,6 +378,60 @@ def test_embedded_page_restores_workspace_and_ball_context(qtbot, monkeypatch, a
     assert page.tools.property("paintMode") == "model"
     qtbot.waitUntil(lambda: not reveal_active())
 
+
+def test_open_skin_editor_grabs_shot_before_attaching_studio(qtbot, monkeypatch):
+    """Windows RHI deadlocks grabWindow() when a freshly mounted SkinStudio's
+    QQuickPaintedItems have not rendered yet; grab the reveal shot beforehand."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from PySide6.QtCore import QObject
+    from PySide6.QtWidgets import QPushButton
+    from launcher_app.ui.skin_studio import page as skin_page
+    from launcher_app.ui.workspace.panels import WorkspacePanels
+    from launcher_app.ui.workspace.scene_tabs import ShellPageHost
+    from launcher_app.ui.workspace.workspace_shell import WorkspaceShell
+
+    monkeypatch.setattr("launcher_app.ui.ui_anim.is_animations_enabled", lambda: True)
+    monkeypatch.setattr(skin_page, "is_animations_enabled", lambda: True)
+    grab_mounted_states = []
+
+    def fake_capture(launcher):
+        grab_mounted_states.append("skin" in launcher.pages)
+        return "file:///pre-mounted-shot.png", ""
+
+    monkeypatch.setattr(skin_page, "_capture_window_shot", fake_capture)
+
+    window = WorkspaceShell()
+    track_window(qtbot, window)
+    window.workspace_shell = window
+    window.resize(800, 600)
+    window.main_tabs = ShellPageHost(window)
+    window.create_page("DetailsEmpty.qml", {}, name="home")
+    home = QObject()
+    window.main_tabs.add_scene_page(home, "home", "我的实例")
+    nav_root = QObject()
+    window.main_tabs.navigation = SimpleNamespace(rootObject=lambda: nav_root)
+    window.ai_dock = Mock()
+    window.dl_indicator = QPushButton()
+    qtbot.addWidget(window.dl_indicator)
+    window.show()
+    origin = QPushButton()
+    qtbot.addWidget(origin)
+
+    WorkspacePanels.open_skin_editor(window, origin)
+    assert grab_mounted_states and grab_mounted_states[0] is False
+    assert window.main_tabs.currentWidget() is window.skin_page
+    qtbot.waitUntil(lambda: not window.rootObject().property("skinRevealActive"))
+
+    def forbidden_regrab():
+        raise AssertionError("enter() re-grabbed despite supplied shot")
+
+    monkeypatch.setattr(window.skin_page, "_capture_reveal_shot", forbidden_regrab)
+    WorkspacePanels.open_skin_editor(window, origin)
+    assert window.main_tabs.currentWidget() is window.skin_page
+    qtbot.waitUntil(lambda: not window.rootObject().property("skinRevealActive"))
+
+
 def test_skin_choice_controls_and_long_player_id(qtbot, request):
     owner=QWidget()
     qtbot.addWidget(owner)

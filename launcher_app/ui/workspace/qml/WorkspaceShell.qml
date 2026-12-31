@@ -26,6 +26,7 @@ Item {
     property real skinRevealRadius: 0
     property bool skinRevealOpening: true
     property bool skinRevealActive: false
+    property bool skinRevealShotReady: skinRevealShot.status === Image.Ready
     signal pluginNoticeEnable()
     signal pluginNoticeLater()
 
@@ -409,7 +410,13 @@ Item {
         onPaint: {
             const ctx = getContext("2d")
             ctx.clearRect(0, 0, width, height)
-            if (skinRevealShot.status !== Image.Ready) return
+            if (skinRevealShot.status !== Image.Ready) {
+                // Never let the switched page peek through before the screenshot
+                // finishes decoding; fill with the panel backdrop until Ready.
+                ctx.fillStyle = shell.colors.panel_bg || shell.colors.bg1 || "#2b2f38"
+                ctx.fillRect(0, 0, width, height)
+                return
+            }
             ctx.save()
             if (opening) {
                 // The old page is a full-window screenshot. Cut a growing
