@@ -61,7 +61,7 @@ def first_game_steps():
             'text': '⑧ 以后想重看这段引导，在「设置 → 系统」点「重播引导教程」就行。',
         },
         {
-            'route': [('maintab', instances), ('btn', 'launch_game_button')],
+            'route': [('maintab', instances), ('btn', 'launch_action')],
             'arrow': 'above',
             'text': '⑨ 回到「我的实例」，选中刚下载的实例，再点「启动游戏」。现在可以开始玩了！',
         },

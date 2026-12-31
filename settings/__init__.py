@@ -22,6 +22,7 @@ DEFAULTS = {
     "dismissed_notices": [],  # 仅信息说明；不隐藏安全授权或威胁告警
     "version_isolation": True,   # 版本隔离:每版本独立游戏目录
     "last_played_instance": "", # 最近一次成功启动的实例;首页启动时优先选中
+    "last_selected_instance": "", # 上次在实例列表选中的实例(即使未启动);下次启动优先恢复
     "java_paths": {},            # Java 大版本首选路径，如 {"8": ".../java.exe"};实例设置可覆盖
     "game_dir": "",              # 游戏目录(.minecraft 位置;空 = 启动器目录下默认位置)
     "horizon_launcher_path": "",

@@ -6,7 +6,7 @@
 框架只按数据把"遮罩/箭头/气泡"画到目标控件上;UI 改了只改 route(见 ui_route.py)。
 """
 from launcher_app.core.i18n import t
-from PySide6.QtCore import QEvent, QRect, QRectF, Qt, QTimer, Signal, QObject
+from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, QTimer, Signal, QObject
 from PySide6.QtGui import QGuiApplication
 
 import launcher_app.ui.ui_route as ui_route
@@ -32,20 +32,31 @@ class GuideDriver(QObject):
         self._show()
 
     def _focus_rect(self, step, target):
-        """Return a host-local rectangle, avoiding Wayland global positions."""
-        host = target.window()
+        """Return a host-local rectangle for both QWidget and QQuickItem targets."""
+        host = target.window() if hasattr(target, "window") else self.main
+        if host is None:
+            host = self.main
 
         def mapped(widget, rect=None):
+            if widget is None:
+                return QRect(0, 0, 80, 40)
             if rect is None:
                 if hasattr(widget, "rect"):
                     rect = widget.rect()
                 else:
-                    rect = QRect(0, 0, getattr(widget, "width", lambda: 0)(),
-                                 getattr(widget, "height", lambda: 0)())
-            return QRect(widget.mapTo(host, rect.topLeft()), rect.size())
+                    w = widget.width() if hasattr(widget, "width") else 0
+                    h = widget.height() if hasattr(widget, "height") else 0
+                    rect = QRect(0, 0, w, h)
+            if hasattr(widget, "mapTo"):
+                return QRect(widget.mapTo(host, rect.topLeft()), rect.size())
+            if hasattr(widget, "mapToItem"):
+                host_item = host.contentItem() if hasattr(host, "contentItem") else host
+                pt = widget.mapToItem(host_item, QPointF(rect.topLeft())).toPoint()
+                return QRect(pt, rect.size())
+            return QRect(rect)
 
         def _mappable(w):
-            return w is not None and (getattr(w, "isWidgetType", lambda: False)() or hasattr(w, "mapToGlobal"))
+            return w is not None and (hasattr(w, "mapTo") or hasattr(w, "mapToItem"))
 
         tabs = getattr(self.main, "main_tabs", None)
         tab_name = step.get("focus_main_tab")
@@ -54,26 +65,22 @@ class GuideDriver(QObject):
         if tab_name and tabs is not None:
             nav = getattr(tabs, "navigation", None)
             menu_index = next((i for i in range(tabs.count()) if tabs.tabText(i) == tab_name), None)
-            if nav is None and menu_index is not None:
+            if nav is None and menu_index is not None and hasattr(tabs, "tabBar"):
                 return mapped(tabs.tabBar(), tabs.tabBar().tabRect(menu_index))
         elif menu_index is not None:
             nav = getattr(getattr(self.main, "resource_center", None), "menu", None)
-        if nav is not None and menu_index is not None:
+        if nav is not None and menu_index is not None and hasattr(nav, "rootObject"):
             menu_root = nav.rootObject() if hasattr(nav, "rootObject") else nav
-            rect = menu_root.boundsFor(menu_index).toAlignedRect()
-            if rect.isValid():
-                menu_widget = nav if getattr(nav, "isWidgetType", lambda: False)() else None
-                if menu_widget is None:
-                    menu_widget = getattr(getattr(self.main, "resource_center", None), "surface", None)
-                if _mappable(menu_widget):
-                    return mapped(menu_widget, rect)
+            if menu_root is not None and hasattr(menu_root, "boundsFor"):
+                rect = menu_root.boundsFor(menu_index).toAlignedRect()
+                if rect.isValid() and _mappable(menu_root):
+                    return mapped(menu_root, rect)
         item_name = step.get('focus_tree_item') or step.get('focus_download_item')
         if item_name and hasattr(target, "guide_rect"):
-            widget = target if getattr(target, "isWidgetType", lambda: False)() else getattr(target, "guide_widget", None)
-            if not _mappable(widget):
-                widget = getattr(getattr(self.main, "resource_center", None), "surface", None)
-            if _mappable(widget):
-                return mapped(widget, target.guide_rect(item_name))
+            rect = QRect(target.guide_rect(item_name))
+            # guide_rect already returns scene coordinates inside this host window.
+            if rect.width() > 0 and rect.height() > 0:
+                return rect
         if item_name and callable(getattr(target, "topLevelItemCount", None)):
             for index in range(target.topLevelItemCount()):
                 root = target.topLevelItem(index)
@@ -92,7 +99,11 @@ class GuideDriver(QObject):
                 rect = target.visualItemRect(item)
                 if rect.isValid() and rect.height() > 0:
                     return mapped(target.viewport(), rect)
-        return mapped(target)
+        src = target if _mappable(target) else (target.rootObject() if hasattr(target, "rootObject") else target)
+        out = mapped(src)
+        if out.width() <= 0 or out.height() <= 0:
+            return QRect(out.x(), out.y(), max(80, out.width()), max(36, out.height()))
+        return out
 
     def _show(self):
         if self.idx < 0 or self.idx >= len(self.steps):
@@ -100,18 +111,19 @@ class GuideDriver(QObject):
             return
         st = self.steps[self.idx]
         target, top = ui_route.resolve(self.main, st.get("route", []))
-        if target is None:
+        if target is None or top is None:
             # 定位不到:跳过该步
             self.idx += 1
             self._show()
             return
-        if self.overlay is None or self.overlay._host is not top:
+        if self.overlay is None or self.overlay._host != top:
             if self.overlay is not None:
                 self.overlay._host.removeEventFilter(self)
                 self.overlay.close()
                 self.overlay.deleteLater()
-            self.overlay = GuideOverlay(top)
-            top.installEventFilter(self)
+            self.overlay = self._create_overlay(top)
+            if top is not None and hasattr(top, "installEventFilter"):
+                top.installEventFilter(self)
         self.overlay.on_next = self.next
         self.overlay.on_prev = self.prev
         self.overlay.on_skip = self.finish
@@ -149,9 +161,23 @@ class GuideDriver(QObject):
                 self.overlay._target_rect = rect
                 self.overlay.rootObject().setProperty("target", QRectF(rect))
 
+    def _create_overlay(self, top):
+        from PySide6.QtWidgets import QWidget
+        if top is not None and isinstance(top, QWidget):
+            from launcher_app.ui.guide_overlay import GuideOverlay as WidgetOverlay
+            return WidgetOverlay(top)
+        return _SceneGuideOverlay(top)
+
     def _sync_geom(self):
         if self.overlay is not None:
-            self.overlay.setGeometry(self.overlay._host.rect())
+            host = self.overlay._host
+            if hasattr(host, "contentItem"):
+                item = host.contentItem()
+                w = int(item.property("width") or host.width())
+                h = int(item.property("height") or host.height())
+                self.overlay.setGeometry(QRect(0, 0, w, h))
+            else:
+                self.overlay.setGeometry(host.rect())
             self.overlay.update()
 
     def next(self):
@@ -175,6 +201,84 @@ class GuideDriver(QObject):
             self.overlay.deleteLater()
             self.overlay = None
         self.finished.emit()
+
+
+class _SceneGuideOverlay:
+    """GuideSpotlight hosted directly inside a QML window's scene graph."""
+
+    def __init__(self, host_window):
+        self._host = host_window
+        self._host_root = host_window.contentItem()
+        self.on_next = self.on_prev = self.on_skip = None
+        self._target_rect = QRect()
+        from PySide6.QtCore import QUrl
+        from PySide6.QtQml import QQmlComponent
+        from launcher_app.ui.workspace.quick_theme import QML_DIR, theme
+
+        qapp = QGuiApplication.instance()
+        engine = getattr(qapp, "_workspace_engine", None)
+        self._engine = engine or self._new_engine(qapp)
+        self._comp = QQmlComponent(self._engine, QUrl.fromLocalFile(str(QML_DIR / "GuideSpotlight.qml")))
+        self._item = self._comp.createWithInitialProperties({
+            "colors": theme(),
+            "labels": dict(skip=t("跳过"), prev=t("上一步"),
+                           next=t("下一步"), finish=t("完成")),
+        })
+        if self._item is None:
+            raise RuntimeError(f"GuideSpotlight.qml 加载失败: {self._comp.errorString()}")
+        self._item.setParentItem(self._host_root)
+        self._item.setProperty("x", 0)
+        self._item.setProperty("y", 0)
+        self._item.setProperty("z", 100000)
+        self._item.setProperty("visible", False)
+        self._item.advance.connect(lambda: self.on_next and self.on_next())
+        self._item.previous.connect(lambda: self.on_prev and self.on_prev())
+        self._item.skip.connect(lambda: self.on_skip and self.on_skip())
+        self._item.setProperty("width", int(self._host_root.property("width") or host_window.width()))
+        self._item.setProperty("height", int(self._host_root.property("height") or host_window.height()))
+
+    @staticmethod
+    def _new_engine(qapp):
+        from PySide6.QtQml import QQmlEngine
+        return QQmlEngine(qapp)
+
+    def rootObject(self):
+        return self._item
+
+    def show(self):
+        self._item.setProperty("visible", True)
+
+    def close(self):
+        if self._item is not None:
+            self._item.setProperty("visible", False)
+
+    def raise_(self):
+        if self._item is not None:
+            self._item.setProperty("z", 100000)
+
+    def update(self):
+        if self._item is not None:
+            self._item.update()
+
+    def setGeometry(self, rect):
+        self._item.setProperty("x", 0)
+        self._item.setProperty("y", 0)
+        self._item.setProperty("width", int(rect.width()))
+        self._item.setProperty("height", int(rect.height()))
+
+    def show_step(self, target_local_rect, arrow, text, first, last):
+        self._target_rect = QRect(target_local_rect)
+        form = self._item
+        for key, value in dict(target=QRectF(self._target_rect), above=arrow == "above",
+                               message=text, first=first, last=last).items():
+            form.setProperty(key, value)
+        self._item.forceActiveFocus()
+
+    def deleteLater(self):
+        if self._item is not None:
+            self._item.setProperty("visible", False)
+            self._item.deleteLater()
+            self._item = None
 
 
 def __getattr__(name):

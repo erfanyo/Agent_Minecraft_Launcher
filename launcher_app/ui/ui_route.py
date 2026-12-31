@@ -17,30 +17,183 @@ import os
 from PySide6.QtCore import QObject
 
 
-def _find_button(root, label: str):
-    """在 root 的子孙里找文本/objectName 含 label 的按钮(QPushButton/QToolButton)。"""
-    label = (label or "").strip()
-    for b in root.findChildren(QObject):
-        reader = getattr(b, "text", None)
-        if not callable(reader):
-            continue
+def _object_name(obj):
+    if obj is None:
+        return ""
+    getter = getattr(obj, "objectName", None)
+    if callable(getter):
         try:
-            txt = (reader() or "").strip()
-        except TypeError:
-            continue
-        name = (b.objectName() or "").strip()
-        if txt == label or name == label or (label and label in txt):
-            return b
+            return str(getter() or "")
+        except Exception:
+            return ""
+    root_obj = getattr(obj, "rootObject", None)
+    if callable(root_obj):
+        try:
+            return _object_name(root_obj())
+        except Exception:
+            return ""
+    return ""
+
+
+def _visual_root(root, _depth=0):
+    if root is None or _depth > 4:
+        return None
+    if hasattr(root, "childItems"):
+        return root
+    for attr in ("rootObject", "contentItem"):
+        getter = getattr(root, attr, None)
+        if callable(getter):
+            try:
+                item = getter()
+                if item is not None and hasattr(item, "childItems"):
+                    return item
+            except Exception:
+                pass
+    for attr in ("_root", "_item", "_qml_root"):
+        item = getattr(root, attr, None)
+        if item is not None and hasattr(item, "childItems"):
+            return item
+    for attr in ("page", "root", "_page"):
+        sub = getattr(root, attr, None)
+        if sub is not None and sub is not root and not isinstance(sub, str):
+            item = _visual_root(sub, _depth + 1)
+            if item is not None:
+                return item
     return None
 
 
-def _find_by_objectname(root, name: str):
-    # 先看 root 自身是否就是目标(如 rcswitch 切到的整页)
-    if root is not None and (root.objectName() or "") == name:
+def _iter_items(root):
+    """Yield QML visual-tree items plus QObject descendants without duplicates."""
+    seen = set()
+
+    def _walk(item):
+        if item is None or id(item) in seen:
+            return
+        seen.add(id(item))
+        yield item
+        try:
+            children = item.childItems()
+        except Exception:
+            children = []
+        for child in children or []:
+            if child is not None:
+                yield from _walk(child)
+
+    vis = _visual_root(root)
+    if vis is not None:
+        yield from _walk(vis)
+    qobj = root if isinstance(root, QObject) else vis
+    if qobj is not None:
+        try:
+            found = qobj.findChildren(QObject)
+        except Exception:
+            found = []
+        for child in found or []:
+            if child is not None and id(child) not in seen:
+                seen.add(id(child))
+                yield child
+
+
+def _to_target_item(obj):
+    """Return a visual item for focus mapping when given a PageHandle/controller."""
+    if obj is None:
+        return None
+    if hasattr(obj, "guide_rect"):
+        return obj
+    if hasattr(obj, "mapTo") or hasattr(obj, "mapToItem"):
+        return obj
+    ball = getattr(obj, "ball", None)
+    if ball is not None and hasattr(ball, "mapToItem"):
+        return ball
+    item = _visual_root(obj)
+    return item if item is not None else obj
+
+
+def _to_window(obj):
+    if obj is None:
+        return None
+    getter = getattr(obj, "window", None)
+    if callable(getter):
+        try:
+            win = getter()
+            if win is not None:
+                return win
+        except Exception:
+            pass
+    vis = _visual_root(obj)
+    if vis is not None and hasattr(vis, "window"):
+        try:
+            return vis.window()
+        except Exception:
+            pass
+    host = getattr(obj, "host", None) or getattr(obj, "_host", None)
+    if host is not None and host is not obj and hasattr(host, "window"):
+        return host.window()
+    return None
+
+
+def _iter_bfs(root_item):
+    queue = [root_item]
+    seen = set()
+    while queue:
+        item = queue.pop(0)
+        if item is None or id(item) in seen:
+            continue
+        seen.add(id(item))
+        yield item
+        try:
+            children = item.childItems()
+        except Exception:
+            children = []
+        for child in children or []:
+            if child is not None:
+                queue.append(child)
+
+
+def _search_items(root):
+    vis = _visual_root(root)
+    if vis is not None:
+        yield from _iter_bfs(vis)
+    qobj = root if isinstance(root, QObject) else None
+    if qobj is not None:
+        for child in qobj.findChildren(QObject):
+            if child is not None:
+                yield child
+
+
+def _find_button(root, label: str, fallback=None):
+    """在 root(必要时扩大到主窗口)里找文本/objectName 匹配的按钮。"""
+    label = (label or "").strip()
+    scopes = [root]
+    if fallback is not None and fallback is not root:
+        scopes.append(fallback)
+    for scope in scopes:
+        for b in _search_items(scope):
+            name = _object_name(b).strip()
+            reader = getattr(b, "text", None)
+            if callable(reader):
+                try:
+                    txt = (reader() or "").strip()
+                except TypeError:
+                    txt = ""
+            else:
+                prop = b.property("text") if hasattr(b, "property") else None
+                txt = prop.strip() if isinstance(prop, str) else ""
+            if txt == label or name == label or (label and txt and label in txt):
+                return _to_target_item(b)
+    return None
+
+
+def _find_by_objectname(root, name: str, fallback=None):
+    if _object_name(root) == name:
         return root
-    for w in root.findChildren(QObject):
-        if (w.objectName() or "") == name:
-            return w
+    scopes = [root]
+    if fallback is not None and fallback is not root:
+        scopes.append(fallback)
+    for scope in scopes:
+        for w in _search_items(scope):
+            if _object_name(w) == name:
+                return _to_target_item(w)
     return None
 
 
@@ -131,7 +284,7 @@ def resolve(main_window, route):
             if idx < 0:
                 # 也允许按 widget 的 objectName 匹配
                 for i in range(tabs.count()):
-                    if (tabs.widget(i).objectName() or "") == key:
+                    if _object_name(tabs.widget(i)) == key:
                         idx = i
                         break
             if idx < 0:
@@ -148,11 +301,11 @@ def resolve(main_window, route):
                 tabs.setCurrentIndex(idx)
             cur = tabs.widget(idx)
         elif typ == "btn":
-            cur = _find_button(cur, key)
+            cur = _find_button(cur, key, fallback=main_window)
             if cur is None:
                 return None, None
         elif typ == "widgetname":
-            cur = _find_by_objectname(cur, key)
+            cur = _find_by_objectname(cur, key, fallback=main_window)
             if cur is None:
                 return None, None
         elif typ == "rcswitch":
@@ -168,7 +321,10 @@ def resolve(main_window, route):
         else:
             return None, None
     # 目标控件所在的最顶层窗口(引导遮罩挂它上面)
-    top = cur.window()
+    top = _to_window(cur)
     # 自动把「左菜单+右面板」容器的内部堆叠页,切到目标控件所在页(让目标可见)
-    _auto_switch_container(cur, top)
-    return cur, top
+    try:
+        _auto_switch_container(cur, top)
+    except Exception:
+        pass
+    return _to_target_item(cur), top

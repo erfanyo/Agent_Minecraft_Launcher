@@ -25,9 +25,15 @@ class LibraryActions:
         # 重建列表、按 id 复原选中,最后统一同步一次 UI(恢复选中 / 实例真的没了→None)。
         _cur_item = self.instance_list.currentItem()
         _cur_id = (_cur_item.data(Qt.ItemDataRole.UserRole) or {}).get("id") if _cur_item else None
-        # 首次打开首页没有当前选中项时，优先恢复上次成功启动的实例；刷新中
-        # 用户刚手动选过的项优先级更高，避免列表自动刷新抢走选择。
-        _preferred_id = _cur_id or str(self.settings.get("last_played_instance") or "")
+        # 优先保留当前会话已选实例；首次打开时依次尝试“上次选中的实例”和
+        # “上次启动的实例”。都从列表中找不到且列表非空时回退到第 1 项，方便直接启动。
+        _settings = self.settings if isinstance(self.settings, dict) else {}
+        _preferred_id = str(
+            _cur_id
+            or _settings.get("last_selected_instance")
+            or _settings.get("last_played_instance")
+            or ""
+        )
         self.instance_list.blockSignals(True)
         try:
             self.instance_list.clear()
@@ -45,6 +51,10 @@ class LibraryActions:
                     if _d and _d.get("id") == _preferred_id:
                         _restore = self.instance_list.item(_i)
                         break
+            if _restore is None:
+                _first = self.instance_list.item(0)
+                if _first is not None:
+                    _restore = _first
             if _restore is not None:
                 self.instance_list.setCurrentItem(_restore)
         finally:
@@ -372,11 +382,29 @@ class LibraryActions:
 
     def _on_instance_selected(self, inst):
         """同步 AI 目标；详情标签可见时同步当前客户端实例。"""
+        if isinstance(inst, dict) and inst.get('id'):
+            self._remember_selected_instance(str(inst['id']))
         if (self.main_tabs.currentWidget() in getattr(self, 'detail_pages', ())
                 and not getattr(self.home_panel, '_server_mode', False)):
             self._sync_details_tab()
         if hasattr(self, 'ai_dock'):
             self.ai_dock.update_focus_target(inst)
+
+    def _remember_selected_instance(self, instance_id):
+        """把首页选中的实例写入配置，下次启动即使没玩过也能恢复选中。"""
+        if not instance_id or getattr(self, '_last_saved_selected_id', None) == instance_id:
+            return
+        if isinstance(self.settings, dict) and self.settings.get('last_selected_instance') == instance_id:
+            self._last_saved_selected_id = instance_id
+            return
+        try:
+            from settings import update_setting
+            update_setting('last_selected_instance', instance_id)
+            self._last_saved_selected_id = instance_id
+            if isinstance(self.settings, dict):
+                self.settings['last_selected_instance'] = instance_id
+        except Exception:
+            pass
 
     def _sync_details_tab(self):
         """按首页当前模式，在同一个标签里显示客户端或服务端详情。"""
@@ -466,6 +494,9 @@ class LibraryActions:
     def _reveal_workspace_content(self, w):
         from launcher_app.ui.ui_anim import reveal, reveal_content
         if w is self.resource_center:
+            prefetch = getattr(w, "prefetch_categories", None)
+            if callable(prefetch):
+                prefetch()
             reveal_page = getattr(w, "reveal", None)
             if callable(reveal_page):
                 reveal_page()
