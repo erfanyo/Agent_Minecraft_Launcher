@@ -30,6 +30,13 @@
 - 修复“启动游戏”上方 HomeAction 展开按钮悬停空白气泡：`_HomeActionQml.setToolTip` 之前只保存 Python 字段、未写入 QML，现写入 `tipText`；展开箭头在 `moreLabel` 为空时回退主按钮提示文本，两者都为空不显示提示；悬停箭头时只显示箭头提示，不再与主按钮重复弹两个气泡；`Accessible.name` 同步回退。
 - 新增/补充回归测试：`tests/ui/test_shared_theme_controls.py`（共享控件与 ToolTip 主题色、HomeAction 提示文本）、`test_workspace_shell_quick.py::test_theme_refresh_updates_main_and_side_pages`、`test_settings_center_quick.py::test_custom_colors_retheme_refreshes_qml_surfaces`。
 
+### 皮肤画板
+
+- 皮肤画板进入/退出新增围绕登录卡皮肤按钮的圆形展开/收回动画：进入为 360ms OutCubic 圆形展开，退出为 280ms InCubic 圆形收回；切换前的窗口截图作为全窗口 Canvas 圆形遮罩（进入时从按钮中心放大露出画板，退出时从按钮中心收拢裁切截图），动画结束后清理临时截图 PNG；动画若被重复触发/打断会取消前一次并保证状态复位。退出完成后焦点回到皮肤按钮：优先对 QQuickItem 调用 `forceActiveFocus`，再回退 QWidget `setFocus`，修复原 `setFocus(Qt.OtherFocusReason)` 类型错误。
+- 皮肤画板改用窗口截图 + Canvas 圆形擦除/裁切实现，不再依赖 ShaderEffect；此前在部分 Qt Quick 后端（软件渲染）整套动画完全不显示的问题随之修复。
+- 皮肤画板同步完成 QML 宿主统一：`SkinStudio` 独立包装与 `FramelessTitleBar` 转为 `QuickWindow(QQuickView)`；嵌入共享场景的 `SkinPageScene` 承担圆形揭示动画与 AI 皮肤编辑器上下文同步；旧 `SkinPage`/`CircleReveal` 过渡改为轻量状态计时器并移除 QQuickWidget 浮层。画板内撤销/重做/Esc 返回快捷键保持在 QML `Shortcut` 中（Esc 返回、StandardKey.Undo/Redo）。
+- 皮肤画板相关测试恢复并保持通过：`tests/ui/test_skin_reveal.py` 圆形展开/收回回归通过；`tests/ui/test_skin_studio.py` 的 24 项通过（之前因 SkinPage QWidget 栈而跳过的 2 个嵌入页测试已改为 `SkinPageScene` + `WorkspaceShell` 共享场景 harness 并恢复，交互测试改为信号驱动）。
+
 ### 本地 AI
 
 - 设置 → AI 助手 → 模型管理 → 内置模型卡片新增「自动下载本地 AI 组件」开关（配置键 `ai_local_auto_download`，默认开启），并显示当前固定版本说明与“不自动升级，以后可手动更新或改用 LM Studio”的提示。
@@ -51,9 +58,6 @@
 - 修复 AI 浮窗边缘缩放报 `QQuickView has no attribute windowHandle`；悬浮球启动后不再误显示 1 个进行中任务。
 - 启动主路径完成全 QML 化：`settings`、`os_platform`、`launcher_app` 主路径不再依赖 QtWidgets 旧宿主；遗留 `QuickSurface`/`QQuickWidget` 兼容层及 `quick_surface.py` 已删除，详见上方“QML 全量迁移”。
 - 修复进入下载资源收藏夹时报 `NameError: FavoriteBrowser is not defined`；收藏夹控制器改用自身实现，不再引用已移除的旧 QWidget 包装。
-- 皮肤编辑器进入、退出增加围绕登录卡皮肤按钮的圆形展开/收回动画；底层页面在动画中作为背景保留。
-- 修复皮肤编辑器退出动画结束时对 QML 按钮调用 `setFocus(Qt.OtherFocusReason)` 报类型错误。
-- 修复皮肤编辑器动画在部分 Qt Quick 后端（软件渲染）完全不显示的问题：改用窗口截图 + Canvas 圆形擦除/裁切实现，不再依赖 ShaderEffect。
 
 ## [v2.0.0-alpha] - 2026-12-16
 
