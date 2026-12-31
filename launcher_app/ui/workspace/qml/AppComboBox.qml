@@ -137,4 +137,43 @@ ComboBox {
             }
         }
     }
+
+    // Toggle guard: with Popup.Window (or certain close-policy paths), Qt closes an
+    // open popup as an "outside press" BEFORE delivering the press to the button.
+    // The button then thinks it is closed and reopens it on release. Track whether
+    // a close happened within this exact press dispatch and make one clean decision.
+    property bool _closedInPressCycle: false
+    property bool _openOnRelease: false
+
+    Connections {
+        target: popup
+        function onClosed() {
+            control._closedInPressCycle = true
+            Qt.callLater(function () { control._closedInPressCycle = false })
+        }
+    }
+
+    MouseArea {
+        id: toggleArea
+        anchors.fill: parent
+        z: 10
+        hoverEnabled: false
+
+        onPressed: function(mouse) {
+            mouse.accepted = true
+            control.forceActiveFocus(Qt.MouseFocusReason)
+            control._openOnRelease = !(popup.visible || control._closedInPressCycle)
+        }
+        onReleased: function(mouse) {
+            mouse.accepted = true
+            const inside = mouse.x >= 0 && mouse.x <= width && mouse.y >= 0 && mouse.y <= height
+            if (control._openOnRelease) {
+                if (inside && !popup.visible)
+                    popup.open()
+            } else if (popup.visible) {
+                popup.close()
+            }
+        }
+        onCanceled: control._openOnRelease = false
+    }
 }
