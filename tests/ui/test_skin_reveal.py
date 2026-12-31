@@ -25,14 +25,17 @@ def test_skin_editor_enter_and_leave_use_circular_reveal(qtbot, capfd):
         QTest.qWait(80)
 
         home.login_card.open_skin_studio()
-        QTest.qWait(120)
         shell = window.rootObject()
         page = window.skin_page
         assert window.main_tabs.currentWidget() is page
         assert shell.property("skinRevealActive") is True
-        assert 0 < shell.property("skinRevealRadius")
         assert shell.property("skinRevealOpening") is True
         assert shell.property("skinRevealImage").startswith("file:")
+        # Radius stays at its 0.0 start value until the screenshot finishes decoding;
+        # wait for actual animation progress instead of assuming decode < 120ms.
+        qtbot.waitUntil(lambda: shell.property("skinRevealRadius") > 0
+                        and shell.property("skinRevealActive") is True, timeout=1000)
+        assert 0 < shell.property("skinRevealRadius")
         # Reveal waits for screenshot decode (up to 150ms) before its 360ms
         # animation; under full-suite load fixed sleeps race with completion.
         qtbot.waitUntil(lambda: shell.property("skinRevealActive") is False, timeout=1500)
