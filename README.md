@@ -1,10 +1,14 @@
 # Agent Minecraft Launcher · AMCL
 
-[下载 v2.0.0](https://github.com/erfanyo/Agent_Minecraft_Launcher/releases/tag/v2.0.0) · [简明更新说明](RELEASE_NOTES_2.0.0.md) · [技术更新日志](CHANGELOG.md) · [构建说明](BUILDING.md)
+[下载页](https://github.com/erfanyo/Agent_Minecraft_Launcher/releases) · [v2.0.1 简明更新说明](RELEASE_NOTES_2.0.1.md) · [技术更新日志](CHANGELOG.md) · [构建说明](BUILDING.md)
 
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
 
 **能启动 Minecraft，也能帮你处理 Mod、实例和报错的 AI 启动器。** 常规模式保留完整的启动器操作；AI 模式把会话放在主窗口，两个模式共享实例、下载和设置。
+
+## 2.0.1 补丁版
+
+修掉拖图钉时误右键导致的白屏/整程序卡死；资源页弱网增加骨架与重试卡片、前 20 项详情预取，状态提示改为随列表滚动不占固定高度，收藏夹不再显示网络加载卡；下载版本列表改为折叠分组并标注推荐与已选版本；标题栏运行状态合并，补齐实例记忆、新手引导路由与七种语言包新增文案；详见 [2.0.1 更新说明](RELEASE_NOTES_2.0.1.md)。
 
 ## 2.0.0 正式版
 

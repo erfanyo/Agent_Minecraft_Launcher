@@ -11,6 +11,41 @@
 > 说明:早期开发历史在本地重装系统时丢失,故 v0.2.0 起汇总记录全部已实现功能,
 > 后续版本只记录增量。
 
+## [v2.0.1] - 2027-01-01
+
+2.0.1 补丁版：优先修掉图钉拖拽中误右键导致整程序白屏卡死的高危问题，并围绕资源页弱网加载、折叠版本列表、界面动效与状态合并、实例记忆与新手引导路由做了一轮体验收尾，同时补齐新增文案的七种语言包翻译。本轮已验证 push CI `53027614627`（源码提交 `87dfd07`）三平台完整测试全绿：Windows unit `1066 passed / 1 skipped / 70 subtests passed`、Linux/macOS unit `1062 passed / 5 skipped / 70 subtests passed`，三平台 UI 100% 与 150% 缩放各 `407 passed`。最终 2.0.1 正式成品由手动 `workflow_dispatch` CI 构建并验收；详见 `RELEASE_NOTES_2.0.1.md`。
+
+### 修复（图钉、卡死与竞态）
+
+- 修复 AI 窗口拖出图钉时误触右键出现的整程序卡死链（用户真机反馈：弹出黑底右键菜单 → 子窗口变白卡死 → 整程序卡死）：`ai_context_pins.py` 在拖拽激活期间吞掉了右键 Press 却放行了 Release，孤立的右键 Release 触发输入区 `editMenu`（`Popup.Window` 深色菜单）进入模态循环并破坏 `QQuickWindow` 指针状态机。现改为非左键按下时立即 `cancel()` 释放鼠标抓取并成对拦截 Press/Release（配对 Release 检查放在 `active` 检查之前），同时拦截 `ContextMenu` 事件；用单例 500ms 超时计时器兜底清理配对记录，不误伤后续正常右键；鼠标移动时若左键实际未按住自动取消悬空拖拽；抓取/释放加 `RuntimeError` 保护。新增 `tests/unit/test_pin_drag_safety.py`。
+- 修复 Windows 下皮肤画板打开卡死与圆形揭示闪烁（`26735e9`）；修复服务端房主状态写入竞态（`aec9e1a`）。
+- 下拉框（`AppComboBox`）修复第二次点击关闭后重开的问题（`0aa875c`），本轮进一步去掉关闭退出过渡动画（`6efe078`），保证 `popup.visible` 与 `onClosed` 同步翻转，避免 130ms 退出动画干扰 `_closedInPressCycle` 开关守卫导致 `[True, False, True, True, False]` 竞态；保留打开过渡动画。
+
+### 界面交互、动效与布局
+
+- 标题栏运行状态合并：游戏与服务端运行状态合并为统一提示（`RunningStatus.qml` / `WorkspaceTitle.qml` 暴露 `combinedText` / `combinedHint` / `combinedActive` / `gameActive` / `serverActive`），并新增合并显示测试 `tests/ui/test_combined_running_status.py`。
+- 控件动效与样式统一：完善 `ui_anim.py` 动画辅助，统一皮肤画板工具栏/导入/预览/区域控件以及设置页、下拉框、菜单、JVM/语言/插件/存储/资源筛选等按钮与控件样式与过渡（`tests/ui/test_control_motion.py`）；MCP 设置背景与其他页面统一（`0aa875c`）。
+- 整合包导出目录树与格式下拉框布局整理（`0f09c13`）。
+- 皮肤揭示动画回归 `test_skin_reveal.py` 改为 `qtbot.waitUntil` 等待半径推进与动画收尾，消除固定 `qWait` 在慢速/高缩放下与截图解码等待（上限 150ms）产生的竞态，断言项保持不变。
+
+### 资源页弱网体验与版本列表
+
+- 弱网加载与失败接续（`launcher_app/ui/resource_center.py`、`ResourceBrowserPage.qml`、`ResourceResults.qml`）：首次加载显示骨架屏卡片与状态提示，首次加载失败显示明确重试卡片并保留列表可交互；预取资源详情前 20 项（`ResourceCenter` 后台预取队列，控制并发与去重），加速前屏详情打开。
+- 状态提示改为随列表滚动的顶部轻量行：`ResourceResults.qml` 新增 `ListView.header` 承载状态文字/小转圈/重试按钮，原 `ResourceNotice`（`resource_status`）作为不可见数据状态持有者继续由 Python 更新；去掉原先固定在筛选栏与列表之间的状态卡片容器，给资源列表与右侧详情腾出高度；状态行随滚动自然滚出视野。
+- 收藏夹不显示网络加载卡：骨架/失败覆盖层仅在非 `favoriteMode` 且 `listBusy || loadFailed` 时可见，收藏页（本地书签）不再挂骨架屏或弱网重试卡；动画在不可见时自动停止。
+- 折叠版本列表（`install_version_picker.py`、`InstallVersions.qml`）：大版本按系列折叠成组，左侧平滑旋转三角与宽 36px 点击热区展开/收起，展开子版本缩进显示月份与 🏅 黄金版本标识；组行右侧显示「推荐 版本号」；选定具体版本后组行高亮并显示「已选版本号 ✓」（`chosenVersion` / `selected_version`），支持键盘左右方向键展开收起；保持原有 Python `rows` / `choose` / `toggle` 契约兼容。新增 `tests/ui/test_version_picker_folding.py`、`tests/ui/test_resource_weak_network.py`。
+
+### 实例记忆、新手引导与多语言
+
+- 记住最后选中的实例（`launcher_app/ui/workspace/library.py`、`sessions.py`、`settings/__init__.py`），重开启动器后恢复上次选择；新增 `tests/unit/test_last_selected_instance.py`。
+- 修复 QML 壳下新手引导路由（`guide_overlay.py`、`tutorial_steps.py`、`ui_route.py`），新增 `tests/ui/test_guide_qml_overlay.py` 与教程步骤回归。
+
+### 多语言与 CI 工程
+
+- 补齐 7 个新增界面文案（尚未启动实例、游戏与服务端运行中、游戏/服务端未启动多行提示、弱网加载提示、弱网失败短提示与重试说明、顶部运行状态/实例未启动提示）在 `en` / `ja` / `ko` / `fr` / `es` / `ru` / `ar` 七个语言包中的翻译，本地 `test_language_pack.py` 12 项全部通过。
+- `ci.yml` 并发组改为 `ci-${{ github.ref }}-${{ github.event_name }}` 且 `cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}`，避免手动发版 `workflow_dispatch` 与 push CI 互相顶掉；`Full tests` job `timeout-minutes` 从 15 提高到 30（unit + UI 100% + UI 150% 串行在 Linux/Windows 实测约 19–20 分钟，原 15 分钟会在零测试失败时超时强杀 150% 阶段）。
+- 将用户确认的下版本重点原话记入 `规划-汇总.md`（扩大服务端自动转换范围、分级本地模型推荐与推理框架更新、扩大支持的加载器、修图钉），明确标注为规划中尚未实现。
+
 ## [v2.0.0] - 2026-12-31
 
 2.0.0 正式版：完成全 QML 迁移，统一主题/菜单/悬停提示，补齐七种语言包，并加入固定版本的本地 AI 自动下载。本轮本地验证：单测 1059 passed / 1 skipped / 70 subtests passed；界面回归 393 passed（普通与 150% 缩放均通过）。最终手动 CI `52979990809` 的三平台测试与 Windows/Linux 打包全部通过。详见下方分类记录与 `RELEASE_NOTES_2.0.0.md`。
