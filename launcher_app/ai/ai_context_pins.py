@@ -208,6 +208,10 @@ class ContextPins(QObject):
         self.active = False
         self.origin = None
         self.dragged = False
+        self._swallowed_buttons = set()
+        self._swallow_timer = QTimer(self)
+        self._swallow_timer.setSingleShot(True)
+        self._swallow_timer.timeout.connect(self._clear_swallowed_buttons)
         self.expanded = False
         self.markers = {}
         self.panel = transcript.rootObject().findChild(QObject, "contextPins")
@@ -297,16 +301,25 @@ class ContextPins(QObject):
         return None, None
 
     def _grab_transcript(self):
-        if hasattr(self.transcript, "grabMouse"):
-            self.transcript.grabMouse()
-        elif hasattr(self.transcript, "setMouseGrabEnabled"):
-            self.transcript.setMouseGrabEnabled(True)
+        try:
+            if hasattr(self.transcript, "grabMouse"):
+                self.transcript.grabMouse()
+            elif hasattr(self.transcript, "setMouseGrabEnabled"):
+                self.transcript.setMouseGrabEnabled(True)
+        except RuntimeError:
+            pass
 
     def _release_transcript(self):
-        if hasattr(self.transcript, "releaseMouse"):
-            self.transcript.releaseMouse()
-        elif hasattr(self.transcript, "setMouseGrabEnabled"):
-            self.transcript.setMouseGrabEnabled(False)
+        try:
+            if hasattr(self.transcript, "releaseMouse"):
+                self.transcript.releaseMouse()
+            elif hasattr(self.transcript, "setMouseGrabEnabled"):
+                self.transcript.setMouseGrabEnabled(False)
+        except RuntimeError:
+            pass
+
+    def _clear_swallowed_buttons(self):
+        self._swallowed_buttons.clear()
 
     def cancel(self):
         self.active = False
@@ -346,6 +359,13 @@ class ContextPins(QObject):
             self.drag_pin.follow(self.origin)
             self.panel.setProperty("hint", t('拖到实例、Mod、下载资源或日志，松手固定；Esc 取消。'))
             return True
+        # Non-left press was swallowed and canceled the drag (so active is now False);
+        # its matching release must also be swallowed here before the active check.
+        if kind == QEvent.Type.MouseButtonRelease and event.button() != Qt.MouseButton.LeftButton:
+            btn = event.button()
+            if btn in self._swallowed_buttons:
+                self._swallowed_buttons.discard(btn)
+                return True
         if not self.active:
             return False
         if kind == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
@@ -353,7 +373,31 @@ class ContextPins(QObject):
             return True
         if kind == QEvent.Type.ApplicationDeactivate:
             self.cancel()
+            return False
+        if kind == QEvent.Type.ContextMenu:
+            self.cancel()
+            return True
+        # Non-left-button clicks during an active pin drag: cancel the pin cleanly,
+        # and swallow BOTH press and matching release together. Sending an orphan
+        # release (without its press) into QQuickWindow corrupts input state and can
+        # pop a context menu into a nested modal loop -> white screen / full freeze.
+        if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease,
+                    QEvent.Type.MouseButtonDblClick) and event.button() != Qt.MouseButton.LeftButton:
+            btn = event.button()
+            if kind == QEvent.Type.MouseButtonPress or kind == QEvent.Type.MouseButtonDblClick:
+                self._swallowed_buttons.add(btn)
+                self._swallow_timer.start(500)
+                self.cancel()
+                return True
+            if btn in self._swallowed_buttons:
+                self._swallowed_buttons.discard(btn)
+                return True
+            self.cancel()
+            return False
         if kind == QEvent.Type.MouseMove:
+            if not (event.buttons() & Qt.MouseButton.LeftButton):
+                self.cancel()
+                return False
             pos = event.globalPosition().toPoint()
             if self.origin is not None and (pos - self.origin).manhattanLength() > QGuiApplication.styleHints().startDragDistance():
                 self.dragged = True
