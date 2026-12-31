@@ -3,7 +3,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
 from PySide6.QtWidgets import QApplication,QWidget
 from PySide6.QtGui import QImage
-from PySide6.QtCore import Qt,QPoint
+from PySide6.QtCore import Qt,QPoint,QRect
 from PySide6.QtTest import QTest
 from launcher_app.ui.skin_studio import chat,service
 from launcher_app.ui.skin_studio.layout import template,mirror,normalize
@@ -14,7 +14,17 @@ def snapshot(item):
     item.update()
     QApplication.processEvents()
     rect = item.mapRectToScene(item.boundingRect()).toAlignedRect()
-    return host.grabFramebuffer().copy(rect)
+    dpr = host.devicePixelRatio()
+    if dpr == 1:
+        return host.grabFramebuffer().copy(rect)
+    # The framebuffer is in physical pixels on high-DPI runs; give the
+    # offscreen renderer a moment to paint property changes and normalize the
+    # crop back to logical pixels for the existing point assertions.
+    QTest.qWait(30)
+    physical = QRect(round(rect.x() * dpr), round(rect.y() * dpr),
+                     round(rect.width() * dpr), round(rect.height() * dpr))
+    return host.grabFramebuffer().copy(physical).scaled(
+        rect.size(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
 
 
 def mouse_on(item, method, *args, pos):
