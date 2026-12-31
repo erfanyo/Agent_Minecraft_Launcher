@@ -136,6 +136,12 @@ ComboBox {
                 NumberAnimation { property: "scale"; from: 0.88; to: 1; duration: 210; easing.type: Easing.OutCubic }
             }
         }
+        exit: Transition {
+            ParallelAnimation {
+                NumberAnimation { property: "opacity"; from: 1; to: 0; duration: control._themeColors && control._themeColors.motion === false ? 0 : 130; easing.type: Easing.InCubic }
+                NumberAnimation { property: "scale"; from: 1; to: 0.95; duration: control._themeColors && control._themeColors.motion === false ? 0 : 130; easing.type: Easing.InCubic }
+            }
+        }
     }
 
     // Toggle guard: with Popup.Window (or certain close-policy paths), Qt closes an

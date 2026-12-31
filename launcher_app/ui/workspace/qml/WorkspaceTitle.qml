@@ -18,6 +18,9 @@ Rectangle {
     property alias serverHint: status.serverHint
     property alias gameActive: status.gameActive
     property alias serverActive: status.serverActive
+    property alias combinedText: status.combinedText
+    property alias combinedHint: status.combinedHint
+    property alias combinedActive: status.combinedActive
     signal chosen(int route)
     signal requested(string action)
     signal statusRequested(int index)

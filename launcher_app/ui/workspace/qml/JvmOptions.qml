@@ -18,9 +18,13 @@ ColumnLayout {
     }
     ColumnLayout {
         Layout.fillWidth: true
-        visible: editor.expanded
-        opacity: visible ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: editor.colors.motion ? 130 : 0 } }
+        property real animH: editor.expanded ? implicitHeight : 0
+        Layout.preferredHeight: animH
+        visible: animH > 0.5
+        clip: true
+        opacity: editor.expanded ? 1 : 0
+        Behavior on animH { NumberAnimation { duration: editor.colors.motion === false ? 0 : 180; easing.type: Easing.OutCubic } }
+        Behavior on opacity { NumberAnimation { duration: editor.colors.motion === false ? 0 : 140 } }
         SettingsPage.PreferenceSwitch {
             colors: editor.colors; objectName: "jvmInherit"
             visible: editor.instance; text: editor.labels.inherit

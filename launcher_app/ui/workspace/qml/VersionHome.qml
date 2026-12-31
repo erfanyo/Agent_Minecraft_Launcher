@@ -426,6 +426,8 @@ Item {
                     objectName: "instance_library"
                     anchors.fill: parent
                     visible: page.section === 0
+                    opacity: visible ? 1 : 0
+                    Behavior on opacity { NumberAnimation { duration: page.colors.motion === false ? 0 : 170; easing.type: Easing.OutCubic } }
                     colors: page.colors
                     emptyText: page.emptyText
                 }
@@ -434,6 +436,8 @@ Item {
                     objectName: "serverHost"
                     anchors.fill: parent
                     visible: page.section === 1
+                    opacity: visible ? 1 : 0
+                    Behavior on opacity { NumberAnimation { duration: page.colors.motion === false ? 0 : 170; easing.type: Easing.OutCubic } }
                     ServerWorkspace {
                         objectName: "server_workspace"
                         anchors.fill: parent

@@ -21,8 +21,26 @@ Button {
     signal fileChosen(url path)
     text: labels.open + " ▾"
     Accessible.name: labels.open
-    palette.button: colors.btn_bg
+    implicitHeight: 34
+    leftPadding: 12
+    rightPadding: 12
     palette.buttonText: colors.text
+    contentItem: Text {
+        text: button.text
+        font.pixelSize: 13
+        color: button.enabled ? colors.text : colors.muted
+        horizontalAlignment: Text.AlignHCenter
+        verticalAlignment: Text.AlignVCenter
+        elide: Text.ElideRight
+    }
+    background: Rectangle {
+        radius: 8
+        color: button.down ? Qt.alpha(colors.accent, 0.22)
+              : button.hovered ? Qt.alpha(colors.accent, 0.14) : Qt.alpha(colors.btn_bg, 0.92)
+        border.width: 1
+        border.color: Qt.alpha(colors.btn_border, 0.75)
+        Behavior on color { ColorAnimation { duration: colors.motion === false ? 0 : 120 } }
+    }
     onClicked: {
         if (sources.opened) {
             sources.close()

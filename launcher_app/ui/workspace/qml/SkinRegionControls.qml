@@ -75,12 +75,11 @@ ColumnLayout {
         checked: true
         onToggled: panel.guidesChosen(checked)
     }
-    Button {
-        implicitHeight: 28
+    ActionButton {
+        implicitHeight: 32
+        colors: panel.colors
         text: panel.labels.identify
         Layout.fillWidth: true
-        palette.button: panel.colors.btn_bg
-        palette.buttonText: panel.colors.text
         onClicked: panel.identifyRequested()
     }
     Label { text: panel.labels.atlas + "  " + panel.atlasZoom + "%"; color: panel.colors.text }

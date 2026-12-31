@@ -32,6 +32,18 @@ Menu {
     bottomPadding: 6
     leftPadding: 6
     rightPadding: 6
+    enter: Transition {
+        ParallelAnimation {
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: menu._themeColors && menu._themeColors.motion === false ? 0 : 130; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "scale"; from: 0.96; to: 1; duration: menu._themeColors && menu._themeColors.motion === false ? 0 : 160; easing.type: Easing.OutCubic }
+        }
+    }
+    exit: Transition {
+        ParallelAnimation {
+            NumberAnimation { property: "opacity"; from: 1; to: 0; duration: menu._themeColors && menu._themeColors.motion === false ? 0 : 110; easing.type: Easing.InCubic }
+            NumberAnimation { property: "scale"; from: 1; to: 0.96; duration: menu._themeColors && menu._themeColors.motion === false ? 0 : 110; easing.type: Easing.InCubic }
+        }
+    }
     background: Rectangle {
         implicitWidth: 200
         implicitHeight: 40

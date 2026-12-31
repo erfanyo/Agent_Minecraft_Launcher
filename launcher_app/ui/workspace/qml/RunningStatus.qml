@@ -10,12 +10,15 @@ Row {
     required property string serverHint
     property bool gameActive: false
     property bool serverActive: false
+    property string combinedText: ""
+    property string combinedHint: ""
+    property bool combinedActive: false
     spacing: 14
 
     component Status: Text {
         required property bool running
         required property string hint
-        width: Math.min(160, implicitWidth)
+        width: Math.min(200, implicitWidth)
         height: 32
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
@@ -27,10 +30,15 @@ Row {
         HoverHandler { id: hover }
         AppToolTip {
             visible: hover.hovered && parent.hint.length > 0
-            delay: 500
+            delay: 400
             text: parent.hint
         }
     }
-    Status { text: root.gameText; hint: root.gameHint; running: root.gameActive }
-    Status { text: root.serverText; hint: root.serverHint; running: root.serverActive }
+
+    Status {
+        objectName: "combinedStatus"
+        text: root.combinedText || root.gameText
+        hint: root.combinedHint || root.gameHint
+        running: root.combinedActive
+    }
 }

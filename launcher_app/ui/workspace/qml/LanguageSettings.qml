@@ -31,6 +31,9 @@ SettingsPage {
         popup.enter: Transition {
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: page.colors.motion ? 140 : 0 }
         }
+        popup.exit: Transition {
+            NumberAnimation { property: "opacity"; from: 1; to: 0; duration: page.colors.motion ? 110 : 0 }
+        }
     }
     SettingsPage.PreferenceSwitch {
         colors: page.colors

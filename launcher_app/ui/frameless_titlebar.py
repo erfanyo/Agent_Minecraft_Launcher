@@ -14,6 +14,8 @@ def _title_bar_properties(title):
             "gameText": t("尚未启动游戏"), "serverText": t("尚未启动服务端"),
             "gameHint": t("启动实例后这里会显示运行中的游戏"),
             "serverHint": t("显示由 AMCL 托管的运行中服务端"),
+            "combinedText": t("尚未启动实例"),
+            "combinedHint": t("游戏：尚未启动\n服务端：尚未启动"),
         }
 
 

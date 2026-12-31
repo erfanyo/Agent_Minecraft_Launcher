@@ -51,6 +51,12 @@ RowLayout {
                     NumberAnimation { property: "scale"; from: 0.88; to: 1; duration: 210; easing.type: Easing.OutCubic }
                 }
             }
+            exit: Transition {
+                ParallelAnimation {
+                    NumberAnimation { property: "opacity"; from: 1; to: 0; duration: filters.colors.motion === false ? 0 : 120; easing.type: Easing.InCubic }
+                    NumberAnimation { property: "scale"; from: 1; to: 0.95; duration: filters.colors.motion === false ? 0 : 120; easing.type: Easing.InCubic }
+                }
+            }
             contentItem: ScrollView {
                 id: scroll
                 clip: true; contentWidth: availableWidth

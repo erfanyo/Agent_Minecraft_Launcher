@@ -34,11 +34,12 @@ Rectangle {
                 Layout.preferredWidth: Math.min(implicitWidth, bar.width * 0.22)
                 leftPadding: 5; rightPadding: 5
                 background: Rectangle {
-                    radius: 7
+                    radius: 8
                     color: parent.selected ? Qt.alpha(bar.colors.accent, 0.25)
                           : parent.hovered ? Qt.alpha(bar.colors.accent, 0.12) : "transparent"
                     border.width: parent.visualFocus ? 2 : 0
                     border.color: bar.colors.accent
+                    Behavior on color { ColorAnimation { duration: bar.colors.motion === false ? 0 : 180; easing.type: Easing.OutCubic } }
                 }
                 onClicked: bar.sectionRequested(index)
             }
@@ -89,6 +90,9 @@ Rectangle {
             popup.popupType: Popup.Window
             popup.enter: Transition {
                 NumberAnimation { property: "opacity"; from: 0; to: 1; duration: bar.colors.motion ? 140 : 0 }
+            }
+            popup.exit: Transition {
+                NumberAnimation { property: "opacity"; from: 1; to: 0; duration: bar.colors.motion ? 110 : 0 }
             }
             popup.height: Math.min(picker.popup.contentItem.implicitHeight, 360, Screen.desktopAvailableHeight * 0.6)
             delegate: ItemDelegate {

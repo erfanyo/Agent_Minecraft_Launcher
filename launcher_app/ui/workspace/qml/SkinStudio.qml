@@ -33,11 +33,31 @@ Flickable {
     contentWidth: Math.max(width, tools.implicitWidth + 24, 960)
     contentHeight: Math.max(height, Math.max(420, regions.implicitHeight + 106) + tools.implicitHeight + (guide.visible ? guide.implicitHeight : 0) + actions.implicitHeight + footer.implicitHeight + 46)
     component Action: Button {
+        id: actionBtn
         required property string key
         objectName: key
         text: page.config.labels[key]
-        palette.button: page.colors.btn_bg
+        implicitHeight: 34
+        leftPadding: 12
+        rightPadding: 12
         palette.buttonText: page.colors.text
+        contentItem: Text {
+            text: actionBtn.text
+            font.pixelSize: 13
+            color: actionBtn.highlighted ? "#ffffff" : page.colors.text
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+        }
+        background: Rectangle {
+            radius: 8
+            color: actionBtn.highlighted ? page.colors.accent_bg
+                  : actionBtn.down ? Qt.alpha(page.colors.accent, 0.22)
+                  : actionBtn.hovered ? Qt.alpha(page.colors.accent, 0.14) : Qt.alpha(page.colors.btn_bg, 0.92)
+            border.width: 1
+            border.color: actionBtn.highlighted ? page.colors.accent : Qt.alpha(page.colors.btn_border, 0.75)
+            Behavior on color { ColorAnimation { duration: page.colors.motion === false ? 0 : 120 } }
+        }
         Keys.onReturnPressed: clicked()
         onClicked: page.action(key)
     }
@@ -112,7 +132,7 @@ Flickable {
             }
             ColumnLayout {
                 SplitView.preferredWidth: 320; SplitView.minimumWidth: Math.max(240, options.implicitWidth)
-                SkinPreviewControls { id: options; objectName: "options"; colors: page.colors; labels: page.config.preview; Layout.fillWidth: true }
+                SkinPreviewControls { id: options; objectName: "options"; colors: page.colors; labels: page.config.preview; lookupAnchor: lookupBtn; Layout.fillWidth: true }
                 StudioSplit {
                     Layout.fillWidth: true; Layout.fillHeight: true
                     Item { objectName: "previewSlot"; SplitView.fillWidth: true }
@@ -134,7 +154,7 @@ Flickable {
                 objectName: "import"; colors: page.colors; labels: page.config.importLabels
                 presets: page.config.presets; defaultExport: page.config.defaultExport
             }
-            Action { key: "lookup" }
+            Action { id: lookupBtn; key: "lookup" }
             Action { key: "copy"; enabled: options.sourceIndex > 0 }
             Action { key: "backPreview"; enabled: options.sourceIndex > 0 }
             Action { key: "references" }

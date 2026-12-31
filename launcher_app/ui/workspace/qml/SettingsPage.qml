@@ -48,11 +48,14 @@ ScrollView {
             color: control.checked ? control.colors.accent_bg : control.colors.bg1
             border.color: control.visualFocus || control.checked ? control.colors.accent : control.colors.muted
             border.width: control.visualFocus ? 2 : 1
+            Behavior on color { ColorAnimation { duration: control.colors && control.colors.motion === false ? 0 : 150; easing.type: Easing.OutCubic } }
             Rectangle {
                 width: 14; height: width; radius: width / 2
                 x: 4 + (parent.width - width - 8) * control.visualPosition
                 anchors.verticalCenter: parent.verticalCenter
                 color: control.checked ? "white" : control.colors.muted
+                Behavior on x { NumberAnimation { duration: control.colors && control.colors.motion === false ? 0 : 170; easing.type: Easing.OutCubic } }
+                Behavior on color { ColorAnimation { duration: control.colors && control.colors.motion === false ? 0 : 150 } }
             }
         }
         contentItem: Text {

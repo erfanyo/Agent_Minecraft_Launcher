@@ -52,7 +52,14 @@ SettingsPage {
                 ColumnLayout {
                     id: entry
                     required property var modelData
-                    Layout.fillWidth: true; visible: group.expanded
+                    Layout.fillWidth: true
+                    property real animH: group.expanded ? implicitHeight : 0
+                    Layout.preferredHeight: animH
+                    visible: animH > 0.5
+                    clip: true
+                    opacity: group.expanded ? 1 : 0
+                    Behavior on animH { NumberAnimation { duration: page.colors.motion === false ? 0 : 170; easing.type: Easing.OutCubic } }
+                    Behavior on opacity { NumberAnimation { duration: page.colors.motion === false ? 0 : 150 } }
                     RowLayout {
                         Layout.fillWidth: true
                         SettingsPage.PreferenceSwitch {

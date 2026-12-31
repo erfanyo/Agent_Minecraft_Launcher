@@ -12,22 +12,38 @@ ColumnLayout {
     property string pose: "stand"
     property bool modelPainting: false
     property bool outer: false
+    property Item lookupAnchor: null
     signal playerChosen(string name)
     function askPlayer() {
         playerNameInput.clear()
+        if (lookupAnchor) {
+            const pt = lookupAnchor.mapToItem(panel, 0, 0)
+            playerDialog.width = Math.min(300, Math.max(240, panel.width))
+            const maxX = Math.max(0, panel.width - playerDialog.width)
+            playerDialog.x = Math.max(0, Math.min(maxX, pt.x))
+            playerDialog.y = pt.y - playerDialog.implicitHeight - 8
+        }
         playerDialog.open()
     }
     Dialog {
         id: playerDialog
         objectName: "playerDialog"
-        popupType: Popup.Window
-        modal: true
+        popupType: Popup.Item
+        modal: false
+        dim: false
         focus: true
-        width: Math.max(260, panel.width)
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        width: Math.min(300, Math.max(240, panel.width))
         title: panel.labels.lookup
         standardButtons: Dialog.Ok | Dialog.Cancel
         palette.window: panel.colors.content_panel
         palette.windowText: panel.colors.text
+        background: Rectangle {
+            radius: 10
+            color: panel.colors.content_panel
+            border.width: 1
+            border.color: panel.colors.accent
+        }
         contentItem: AppTextField {
             id: playerNameInput
             objectName: "playerNameInput"
@@ -72,19 +88,55 @@ ColumnLayout {
         Accessible.checkable: true
         Accessible.checked: checked
         palette.buttonText: panel.colors.text
+        implicitHeight: 34
         background: Rectangle {
-            radius: 6
-            color: parent.checked ? panel.colors.accent_bg : parent.hovered ? panel.colors.btn_bg : "transparent"
+            radius: 8
+            color: parent.hovered && !parent.checked ? Qt.alpha(panel.colors.accent, 0.12) : "transparent"
             border.color: parent.visualFocus ? panel.colors.accent : "transparent"
-            Behavior on color { ColorAnimation { duration: panel.colors.motion ? 120 : 0 } }
+            Behavior on color { ColorAnimation { duration: panel.colors.motion === false ? 0 : 120 } }
         }
         Keys.onReturnPressed: clicked()
         onClicked: poseChoice ? panel.poseChosen(key) : panel.viewChosen(key)
     }
 
+    // Segmented button group with a sliding accent pill behind the checked choice.
+    component PillGroup: Item {
+        id: group
+        default property alias choices: innerRow.data
+        implicitWidth: innerRow.implicitWidth
+        implicitHeight: innerRow.implicitHeight
+        property Item activeItem: {
+            var found = null
+            for (var i = 0; i < innerRow.children.length; ++i) {
+                var c = innerRow.children[i]
+                if (c.checked === true)
+                    found = c
+            }
+            return found
+        }
+        Rectangle {
+            id: groupPill
+            z: 0
+            radius: 8
+            height: innerRow.implicitHeight
+            anchors.verticalCenter: parent.verticalCenter
+            x: group.activeItem ? (innerRow.x + group.activeItem.x) : 0
+            width: group.activeItem ? group.activeItem.width : 0
+            color: panel.colors.accent_bg
+            Behavior on x { NumberAnimation { duration: panel.colors.motion === false ? 0 : 190; easing.type: Easing.OutCubic } }
+            Behavior on width { NumberAnimation { duration: panel.colors.motion === false ? 0 : 190; easing.type: Easing.OutCubic } }
+        }
+        Row {
+            id: innerRow
+            z: 1
+            spacing: 0
+            y: (group.height - height) / 2
+        }
+    }
+
     RowLayout {
         Layout.fillWidth: true
-        Row {
+        PillGroup {
             visible: !panel.modelPainting
             Choice { key: "model"; poseChoice: false }
             Choice { key: "views"; poseChoice: false }
@@ -99,7 +151,7 @@ ColumnLayout {
             onToggled: panel.layerChosen(checked)
         }
     }
-    Row {
+    PillGroup {
         Choice { key: "stand"; poseChoice: true }
         Choice { key: "walk"; poseChoice: true }
         Choice { key: "wave"; poseChoice: true }

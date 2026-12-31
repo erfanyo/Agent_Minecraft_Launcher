@@ -47,6 +47,7 @@ class SessionActions:
         status.setProperty("serverText", text)
         status.setProperty("serverHint", hint)
         status.setProperty("serverActive", bool(running))
+        self._sync_combined_status(status)
 
     def _scan_running_games(self):
         self._update_running_label()
@@ -77,8 +78,32 @@ class SessionActions:
                 f"{name}（PID {pid}）" for pid, name in live.items())
         status = self.title_bar.rootObject()
         status.setProperty("gameText", text)
+        status.setProperty("gameText", text)
         status.setProperty("gameHint", hint)
         status.setProperty("gameActive", bool(n))
+        self._sync_combined_status(status)
+
+    def _sync_combined_status(self, status):
+        """合并顶部「游戏 / 服务端」为一个「尚未启动实例」标签，悬停详情分别显示各自状态。"""
+        game_on = bool(status.property("gameActive"))
+        server_on = bool(status.property("serverActive"))
+        game_text = str(status.property("gameText") or t("尚未启动游戏"))
+        server_text = str(status.property("serverText") or t("尚未启动服务端"))
+        game_hint = str(status.property("gameHint") or "")
+        server_hint = str(status.property("serverHint") or "")
+        if game_on and server_on:
+            text = t("游戏与服务端运行中")
+        elif game_on:
+            text = game_text
+        elif server_on:
+            text = server_text
+        else:
+            text = t("尚未启动实例")
+        game_line = (game_hint or game_text) if game_on else t("尚未启动游戏")
+        server_line = (server_hint or server_text) if server_on else t("尚未启动服务端")
+        status.setProperty("combinedText", text)
+        status.setProperty("combinedHint", f"{game_line}\n{server_line}")
+        status.setProperty("combinedActive", game_on or server_on)
 
     def game_dir_for(self, version_id: str) -> str:
         """PCL2 风格:versions/<版本ID>/ 就是该版本的实例(游戏目录)。

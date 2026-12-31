@@ -19,6 +19,11 @@ def track_animation(animation):
 def set_animations_enabled(enabled: bool) -> None:
     """全局动画开关(设置 ui_animations_enabled;关闭后动画立即跳到终态)。"""
     set_motion_preference(enabled)
+    try:
+        from launcher_app.ui.workspace.quick_theme import refresh_surfaces
+        refresh_surfaces()
+    except Exception:
+        pass
     if not enabled:
         for animation in list(_ACTIVE):
             try:
