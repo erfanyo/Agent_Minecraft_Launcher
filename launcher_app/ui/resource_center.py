@@ -37,6 +37,9 @@ from launcher_app.ui.ui_style import (card_btn_style, hint_style, list_style,
 
 
 # 资源分类(左侧菜单 + Modrinth project_type + 安装目录子文件夹)
+# 每个资源分类首批先加载前 20 个，弱网下更快出首屏；翻页同批大小保证游标一致。
+RESOURCE_SEARCH_LIMIT = 20
+
 RESOURCE_CATEGORIES = [
     ("mod", "🧩 Mod", "mods"),
     ("shader", "🌄 光影包", "shaderpacks"),
@@ -471,7 +474,7 @@ class ResourceBrowserController:
         if self.search_form.property("query").strip() or self._auto_loaded or self._search_pending:
             self.do_search()
 
-    def do_search(self):
+    def do_search(self, *, limit=RESOURCE_SEARCH_LIMIT, on_settled=None):
         self._search_generation += 1
         generation = self._search_generation
         query = self.search_form.property("query").strip()
@@ -495,6 +498,10 @@ class ResourceBrowserController:
         self.search_state.setProperty("caption", t('正在更新{v0} · {v1}… 原列表暂供参考').format(v0=(f"「{name}」的兼容资源" if name else "资源列表"), v1=(context)))
         self.search_state.setProperty("busy", True)
         self.search_state.setProperty("retryVisible", False)
+        page = getattr(self, 'page', None)
+        if page is not None:
+            page.setProperty("listBusy", True)
+            page.setProperty("loadFailed", False)
         self.result_list.setEnabled(False)
         self._more_loading = False
         self._selection_generation += 1
@@ -508,20 +515,38 @@ class ResourceBrowserController:
 
         def fetch():
             from launcher_app.resources.resource_catalog import search_page
-            return search_page(source, self.project_type, query, order, tags, game_version=gv, loader=loader)
+            return search_page(source, self.project_type, query, order, tags, game_version=gv, loader=loader, limit=limit)
 
         def done(result):
+            if on_settled is not None:
+                try:
+                    on_settled()
+                except Exception:
+                    pass
             if generation != self._search_generation:
                 return
             self._search_pending = False
             self.search_state.setProperty("busy", False)
+            self.result_list.setEnabled(True)
+            if page is not None:
+                page.setProperty("listBusy", False)
             if result is None or (not result.get('hits') and result.get('errors')):
-                self.search_state.setProperty("caption", t('更新失败，保留原列表供参考。请重试，或调整筛选条件。'))
+                if self.result_list.count() > 0:
+                    if page is not None:
+                        page.setProperty("loadFailed", False)
+                    self.search_state.setProperty("caption", t('更新失败，保留原列表供参考。请重试，或调整筛选条件。'))
+                else:
+                    # 首次加载失败、没有可保留的旧列表：显示醒目的失败说明与重试卡片，
+                    # 而不是留下一块空白且被禁用的列表。
+                    if page is not None:
+                        page.setProperty("loadFailed", True)
+                    self.search_state.setProperty("caption", t('更新失败：社区源连接超时或网络不稳定，请点击重试。'))
                 self.search_state.setProperty("retryVisible", True)
                 self._no_more = True
                 self._auto_loaded = False
                 return
-            self.result_list.setEnabled(True)
+            if page is not None:
+                page.setProperty("loadFailed", False)
             self._apply_search_page(result)
             count = len(result['hits'])
             self.search_state.setProperty("caption",
@@ -657,7 +682,7 @@ class ResourceBrowserController:
 
         def fetch():
             from launcher_app.resources.resource_catalog import search_page
-            return search_page(source, self.project_type, query, order, tags, offsets, exhausted, game_version=gv, loader=loader)
+            return search_page(source, self.project_type, query, order, tags, offsets, exhausted, game_version=gv, loader=loader, limit=RESOURCE_SEARCH_LIMIT)
 
         def on_done(result):
             if generation != self._search_generation or self._search_params != expected_params:
@@ -1450,6 +1475,9 @@ def _resource_browser_config(project_type, label, is_modpack=False, favorite_mod
         "favoriteVersionLabel": t('＋ 收藏当前版本'),
         "downloadText": t('DOWNLOAD'),
         "retryText": t('重试'),
+        "loadingText": t('正在加载社区资源… 网络较慢时请稍候'),
+        "loadFailedTitle": t('社区资源暂时没加载出来'),
+        "loadFailedText": t('连接社区平台（Modrinth / CurseForge）超时或网络不稳定。可点击重试，或在右上角切换来源后重试。'),
         "targetText": t('▸ 目标实例: 未选择'),
         "targetNoneLabel": t('NONE_PICK_FOLDER'),
         "statusCaption": t("选择目标实例后，将自动更新兼容资源"),
@@ -1669,6 +1697,11 @@ class ResourceBrowserQmlController(ResourceBrowserController):
         self.dl_btn.clicked.connect(self._download)
         self.target_button.clicked.connect(self._toggle_cards)
         self.search_state.retry.connect(self.do_search)
+        self._sync_result_count = lambda: page.setProperty("resultCount", self.result_list.count())
+        model.rows.rowsInserted.connect(lambda *_args: self._sync_result_count())
+        model.rows.rowsRemoved.connect(lambda *_args: self._sync_result_count())
+        model.rows.modelReset.connect(lambda *_args: self._sync_result_count())
+        self._sync_result_count()
 
         self.desc.reset(t("SELECT_A_PROJECT_ON_THE_LEFT"))
         self.dl_btn.setEnabled(False)
@@ -1677,8 +1710,8 @@ class ResourceBrowserQmlController(ResourceBrowserController):
         self._build_tag_menu()
         self._sync_target_ui()
 
-    def do_search(self):
-        return super().do_search()
+    def do_search(self, **kwargs):
+        return super().do_search(**kwargs)
 
     def isVisible(self):
         return bool(self.page.property("visible") and self.host.isVisible())
@@ -1944,6 +1977,51 @@ class ResourceCenterController:
     def reveal(self):
         """Reveal the current resource page without rebuilding the shared Quick scene."""
         self._root.reveal()
+
+    def prefetch_categories(self):
+        """点进「下载新资源」时后台预取各分类首批前 20 个结果，弱网也提前备好列表。
+
+        已加载好或正在搜索的分类不重复请求；并发限制为 2，避免弱网连接被同时打满。
+        """
+        queue = getattr(self, "_prefetch_queue", None)
+        if queue is None:
+            queue = []
+            self._prefetch_queue = queue
+            self._prefetch_queued = set()
+            self._prefetch_running = set()
+        queued = self._prefetch_queued
+        running = self._prefetch_running
+        for ptype in ("mod", "modpack", "shader", "resourcepack", "datapack"):
+            browser = self.browsers.get(ptype)
+            if browser is None or getattr(browser, "_search_pending", False):
+                continue
+            if getattr(browser, "_auto_loaded", False) and browser.result_list.count() > 0:
+                continue
+            if ptype in queued or ptype in running:
+                continue
+            queued.add(ptype)
+            queue.append(ptype)
+        self._drain_prefetch()
+
+    def _drain_prefetch(self):
+        queue = self._prefetch_queue
+        queued = self._prefetch_queued
+        running = self._prefetch_running
+        while queue and len(running) < 2:
+            ptype = queue.pop(0)
+            browser = self.browsers.get(ptype)
+            if browser is None:
+                queued.discard(ptype)
+                continue
+            queued.discard(ptype)
+            if getattr(browser, "_search_pending", False):
+                continue
+            running.add(ptype)
+            browser.do_search(on_settled=lambda pt=ptype: self._on_prefetch_done(pt))
+
+    def _on_prefetch_done(self, ptype):
+        self._prefetch_running.discard(ptype)
+        self._drain_prefetch()
 
     def showEvent(self, event):
         super().showEvent(event)

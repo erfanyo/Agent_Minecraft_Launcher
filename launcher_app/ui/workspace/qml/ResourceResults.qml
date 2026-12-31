@@ -8,6 +8,11 @@ ListView {
     required property var colors
     property bool showBackdrop: true
     required property var entries
+    property string statusText: ""
+    property bool statusBusy: false
+    property bool statusRetryVisible: false
+    property string statusRetryText: ""
+    signal statusRetry()
     signal chosen(int row)
     signal contextRequested(int row)
     readonly property real offset: contentY - originY
@@ -16,6 +21,45 @@ ListView {
     function restore(y) { forceLayout(); contentY = originY + Math.min(y, maxOffset) }
     function rowAt(x, y) { return indexAt(x, y + contentY) }
     model: entries
+    header: Item {
+        id: statusHeader
+        width: list.width
+        height: statusHeaderRow.visible ? 28 : 0
+        Row {
+            id: statusHeaderRow
+            anchors.left: parent.left
+            anchors.leftMargin: 8
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 8
+            visible: list.statusText !== "" || list.statusBusy
+            BusyIndicator {
+                width: 16; height: 16
+                anchors.verticalCenter: parent.verticalCenter
+                running: visible && list.statusBusy
+                visible: list.statusBusy
+            }
+            Text {
+                objectName: "resource_header_status_label"
+                anchors.verticalCenter: parent.verticalCenter
+                text: list.statusText
+                color: list.colors.muted
+                font.pixelSize: 12
+                width: Math.max(0, Math.min(implicitWidth, statusHeader.width - 100))
+                elide: Text.ElideRight
+                visible: text.length > 0
+            }
+            ActionButton {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: list.statusRetryVisible
+                implicitHeight: 22
+                captionFontSize: 11
+                captionHorizontalPadding: 8
+                colors: list.colors
+                text: list.statusRetryText
+                onClicked: list.statusRetry()
+            }
+        }
+    }
     currentIndex: -1
     activeFocusOnTab: true
     keyNavigationEnabled: false

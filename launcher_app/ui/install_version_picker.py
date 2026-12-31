@@ -12,6 +12,7 @@ class InstallVersionPicker(QObject):
         self.form = form
         self.groups = {}
         self.expanded = set()
+        self.selected_version = ''
         self.rows = []
         self.form.toggle.connect(self.toggle)
         self.form.choose.connect(self.choose)
@@ -36,14 +37,18 @@ class InstallVersionPicker(QObject):
             if len(path) > 1 and path[:-1] not in self.expanded:
                 continue
             opened = path in self.expanded
+            in_selected = bool(self.selected_version and any(v.get('id') == self.selected_version for v in versions))
             rows.append(dict(label=label, depth=len(path)-1, group=True, open=opened,
-                             month='', path=path, data=data))
+                             month='', recommended=data.get('recommended', '') if isinstance(data, dict) else '',
+                             chosenVersion=self.selected_version if in_selected else '',
+                             selected=in_selected,
+                             path=path, data=data))
             if opened:
                 for version in versions:
                     name = version['id']
                     star = ' 🏅' if name in GOLDEN_VERSIONS else ''
                     rows.append(dict(label=f"{name}  ({version['type']}){star}", month=version.get('releaseTime', '')[:7],
-                                     depth=len(path), group=False, open=False, data=version))
+                                     depth=len(path), group=False, open=False, selected=(name == self.selected_version), data=version))
         self.rows = rows
         self.form.setProperty('rows', [{k: v for k, v in row.items() if k not in ('path', 'data')} for row in rows])
 
@@ -58,6 +63,7 @@ class InstallVersionPicker(QObject):
         data = self.rows[index]['data']
         value = data.get('id') or data.get('recommended')
         if value:
+            self.selected_version = value
             self.expanded.clear()
             self.refresh()
             self.selected.emit(value)
