@@ -54,8 +54,11 @@ Menu {
             radius: 5
             color: parent.hovered ? Qt.alpha(contextMenu.colors.accent, 0.13) : "transparent"
         }
-        ToolTip.visible: hovered && hint.length > 0
-        ToolTip.text: hint
+        AppToolTip {
+            theme: contextMenu.colors
+            visible: parent.hovered && parent.hint.length > 0
+            text: parent.hint
+        }
     }
 
     background: Rectangle {

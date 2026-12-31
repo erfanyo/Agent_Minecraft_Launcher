@@ -55,5 +55,5 @@ def software_info_properties():
 
 
 def software_info_page():
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
-    return QuickSurface("SoftwareInfo.qml", software_info_properties())
+    from launcher_app.ui.workspace.quick_window import QuickWindow
+    return QuickWindow("SoftwareInfo.qml", software_info_properties())

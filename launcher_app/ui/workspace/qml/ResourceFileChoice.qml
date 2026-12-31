@@ -13,7 +13,7 @@ AppComboBox {
     palette.buttonText: colors.text
     palette.button: colors.bg1
     palette.base: colors.bg1
-    palette.window: colors.bg1
+    palette.window: colors.content_panel
     palette.windowText: colors.text
     popup.objectName: "filePopup"
     popup.popupType: Popup.Window
@@ -24,7 +24,10 @@ AppComboBox {
         width: picker.width; height: 30
         highlighted: picker.highlightedIndex === index
         text: modelData.label
-        ToolTip.visible: hovered && !!modelData.tip
-        ToolTip.text: modelData.tip
+        AppToolTip {
+            theme: picker.colors
+            visible: parent.hovered && !!parent.modelData.tip
+            text: parent.modelData.tip
+        }
     }
 }

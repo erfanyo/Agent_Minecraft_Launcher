@@ -80,12 +80,12 @@ RowLayout {
     component Picker: AppComboBox {
         Layout.fillWidth: true
         palette.text: filters.colors.text
-        palette.window: filters.colors.bg1
+        palette.window: filters.colors.content_panel
         palette.button: filters.colors.bg1
         palette.windowText: filters.colors.text
         palette.buttonText: filters.colors.text
         popup.popupType: Popup.Window
-        popup.height: Math.min(count, 8) * 30 + popup.topPadding + popup.bottomPadding
+        popup.height: Math.min(count, 8) * 34 + popup.topPadding + popup.bottomPadding
         onActivated: filters.changed()
     }
     Label { text: filters.labels.version; color: filters.colors.muted }

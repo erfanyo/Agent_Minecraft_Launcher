@@ -4,7 +4,7 @@ from launcher_app.features import lan_bridge as lan
 from launcher_app.ui.easytier_page import EasyTierPage
 
 
-def test_room_actions_and_polling(qtbot, monkeypatch):
+def test_room_actions_and_polling(qtbot, monkeypatch, request):
     session = {"token": "test"}
     monkeypatch.setattr(lan, "_session", None)
     monkeypatch.setattr(lan, "_find_core", lambda: "test-core")
@@ -21,7 +21,7 @@ def test_room_actions_and_polling(qtbot, monkeypatch):
     monkeypatch.setattr(lan, "read_network_devices", lambda _: {
         "devices": [("peer", "10.1.2.4", "P2P", "5")], "connected": True, "message": "ok"})
     page = EasyTierPage(Mock())
-    qtbot.addWidget(page)
+    request.addfinalizer(page.deleteLater)
     page.monitor_background = True
     root = page.rootObject()
     root.actionRequested.emit("start")
@@ -34,7 +34,7 @@ def test_room_actions_and_polling(qtbot, monkeypatch):
     assert not root.property("virtualIp")
 
 
-def test_recover_download_and_resume(qtbot, monkeypatch):
+def test_recover_download_and_resume(qtbot, monkeypatch, request):
     monkeypatch.setattr(lan, "_configured_core", "")
     monkeypatch.setattr(lan, "_session", None)
     monkeypatch.setattr(lan, "_find_core", lambda: lan._configured_core)
@@ -45,7 +45,7 @@ def test_recover_download_and_resume(qtbot, monkeypatch):
     monkeypatch.setattr(lan, "setup_easytier", start)
     api = Mock()
     page = EasyTierPage(api)
-    qtbot.addWidget(page)
+    request.addfinalizer(page.deleteLater)
     root = page.rootObject()
     root.actionRequested.emit("start")
     qtbot.waitUntil(lambda: root.property("recovery"))

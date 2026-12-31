@@ -83,7 +83,7 @@ def connect_modify(owner, root):
 
 
 def modify_page(owner):
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
-    page = QuickSurface("InstanceModify.qml", modify_properties(owner))
+    from launcher_app.ui.workspace.quick_window import QuickWindow
+    page = QuickWindow("InstanceModify.qml", modify_properties(owner))
     connect_modify(owner, page.rootObject())
     return page

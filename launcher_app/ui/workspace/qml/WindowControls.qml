@@ -21,10 +21,13 @@ Row {
             height: root.buttonSize
             hoverEnabled: true
             focusPolicy: Qt.StrongFocus
-            Accessible.name: root.labels[modelData === "pin" && root.pinned ? "unpin" : modelData]
-            ToolTip.text: Accessible.name
-            ToolTip.visible: hovered
-            ToolTip.delay: 450
+            readonly property string tipLabel: root.labels[modelData === "pin" && root.pinned ? "unpin" : modelData]
+            Accessible.name: tipLabel
+            AppToolTip {
+                visible: button.hovered && button.tipLabel.length > 0
+                delay: 450
+                text: button.tipLabel
+            }
             onClicked: root.requested(modelData)
             Keys.onReturnPressed: root.requested(modelData)
             Keys.onEnterPressed: root.requested(modelData)

@@ -51,12 +51,12 @@ ColumnLayout {
                 onTapped: (point) => { page.selectRow(index); menu.popup(parent, point.position.x, point.position.y) }
             }
         }
-        Menu {
+        AppMenu {
             id: menu
-            MenuItem { text: page.running ? page.labels.stop : page.labels.start; onTriggered: page.action("toggle") }
-            MenuItem { text: page.labels.folder; onTriggered: page.action("folder") }
-            MenuItem { text: page.labels.details; onTriggered: page.action("details") }
-            MenuItem { text: page.labels.refresh; onTriggered: page.action("refresh") }
+            AppMenuItem { text: page.running ? page.labels.stop : page.labels.start; onTriggered: page.action("toggle") }
+            AppMenuItem { text: page.labels.folder; onTriggered: page.action("folder") }
+            AppMenuItem { text: page.labels.details; onTriggered: page.action("details") }
+            AppMenuItem { text: page.labels.refresh; onTriggered: page.action("refresh") }
         }
     }
 }

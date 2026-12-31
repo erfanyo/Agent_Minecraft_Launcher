@@ -5,11 +5,12 @@ backed QQuickWidget.  Workspace controllers still use a handful of QWidget
 style helpers (window(), rect(), setWindowTitle() ...), so the host exposes a
 small compatibility surface for those callers.
 """
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QUrl
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QSize, Qt, QUrl
+from PySide6.QtGui import QGuiApplication, QFontMetrics
 from PySide6.QtGui import QRegion
 from PySide6.QtQml import QQmlEngine
 from PySide6.QtQuick import QQuickView
+from PySide6.QtWidgets import QWidget, QSizePolicy
 
 from .quick_theme import QML_DIR, register_surface, theme
 
@@ -91,6 +92,9 @@ class QuickWindowSurface(QQuickView):
     def setWindowTitle(self, title):
         self.setTitle(title)
 
+    def windowTitle(self):
+        return self.title()
+
     def setWindowFlags(self, flags):
         self.setFlags(flags)
 
@@ -136,3 +140,153 @@ class QuickWindowSurface(QQuickView):
             root.showNotice(str(message), str(kind))
             return True
         return False
+
+
+class QuickWindow(QuickWindowSurface):
+    """Standalone non-modal Qt Quick window.
+
+    Full-QML replacement for the legacy QQuickWidget-based ``QuickSurface``
+    standalone host: a real ``QQuickView`` top-level window that keeps the
+    handful of QWidget-style helpers existing controllers call (windowTitle,
+    modality, move, delete-on-close ...).  No QWidget backing is involved.
+    """
+
+    def __init__(self, component, properties=None, parent=None):
+        self._widget_parent = parent if isinstance(parent, QWidget) else None
+        self._tooltip = ""
+        self._enabled = True
+        super().__init__(component, properties, parent)
+        self._delete_on_close = False
+
+    def setAttribute(self, attribute, on=True):
+        if attribute == Qt.WidgetAttribute.WA_DeleteOnClose:
+            self._delete_on_close = bool(on)
+        return None
+
+    def testAttribute(self, attribute):
+        # QQuickView has no QWidget attribute system; WA_AlwaysStackOnTop-style
+        # widget attributes simply never apply to a real Qt Quick window.
+        return False
+
+    def setWindowModality(self, modality):
+        self.setModality(modality)
+
+    def move(self, *args):
+        if len(args) == 2:
+            self.setPosition(QPoint(args[0], args[1]))
+        else:
+            self.setPosition(args[0])
+
+    def close(self):
+        closed = super().close()
+        if self._delete_on_close:
+            self.deleteLater()
+        return closed
+
+    # ---- QWidget-style compatibility facade for legacy wrappers/controllers ----
+    def setFocusPolicy(self, policy):
+        pass
+
+    def setToolTip(self, text):
+        self._tooltip = str(text)
+
+    def toolTip(self):
+        return self._tooltip
+
+    def setAccessibleName(self, name):
+        self._accessible_name = str(name)
+
+    def accessibleName(self):
+        return getattr(self, "_accessible_name", "")
+
+    def setMinimumWidth(self, w):
+        self.setMinimumSize(QSize(w, self.minimumSize().height()))
+
+    def setMinimumHeight(self, h):
+        self.setMinimumSize(QSize(self.minimumSize().width(), h))
+
+    def setMaximumWidth(self, w):
+        self.setMaximumSize(QSize(w, self.maximumSize().height()))
+
+    def setMaximumHeight(self, h):
+        self.setMaximumSize(QSize(self.maximumSize().width(), h))
+
+    def setFixedSize(self, w, h=None):
+        if h is None:
+            w, h = w.width(), w.height()
+        self.setMinimumSize(QSize(w, h))
+        self.setMaximumSize(QSize(w, h))
+        self.resize(w, h)
+
+    def setFixedWidth(self, w):
+        self.setMinimumWidth(w)
+        self.setMaximumWidth(w)
+        self.resize(w, self.height())
+
+    def setFixedHeight(self, h):
+        self.setMinimumHeight(h)
+        self.setMaximumHeight(h)
+        self.resize(self.width(), h)
+
+    def setContentsMargins(self, *args):
+        pass
+
+    def setEnabled(self, on):
+        self._enabled = bool(on)
+
+    def isEnabled(self):
+        return self._enabled
+
+    def setFocus(self, *args):
+        root = self.rootObject()
+        if root is not None and hasattr(root, "forceActiveFocus"):
+            root.forceActiveFocus()
+        else:
+            self.requestActivate()
+
+    def sizePolicy(self):
+        return QSizePolicy()
+
+    def setSizePolicy(self, *args):
+        pass
+
+    def updateGeometry(self):
+        pass
+
+    def sizeHint(self):
+        return QSize(self.width(), self.height())
+
+    def grab(self, *args):
+        return self.grabWindow()
+
+    def grabFramebuffer(self):
+        return self.grabWindow()
+
+    def fontMetrics(self):
+        return QFontMetrics(QGuiApplication.font())
+
+    def parentWidget(self):
+        return self._widget_parent
+
+    def isAncestorOf(self, obj):
+        return False
+
+    def mapToGlobal(self, point):
+        root = self.rootObject()
+        if root is not None and hasattr(root, "mapToGlobal"):
+            return root.mapToGlobal(QPointF(point)).toPoint()
+        return QPoint(point) + self.position()
+
+    def mapFromGlobal(self, point):
+        root = self.rootObject()
+        if root is not None and hasattr(root, "mapFromGlobal"):
+            return root.mapFromGlobal(QPointF(point)).toPoint()
+        return QPoint(point) - self.position()
+
+    def mapTo(self, obj, point):
+        g = self.mapToGlobal(point)
+        return obj.mapFromGlobal(g) if hasattr(obj, "mapFromGlobal") else g
+
+    def mapFrom(self, obj, point):
+        g = obj.mapToGlobal(point) if hasattr(obj, "mapToGlobal") else point
+        return self.mapFromGlobal(g)

@@ -223,10 +223,10 @@ class EasyTierController(QObject):
 def __getattr__(name):
     if name != 'EasyTierPage':
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class EasyTierPage(QuickSurface):
-        """Standalone QuickSurface wrapper; keeps the legacy widget page API."""
+    class EasyTierPage(QuickWindow):
+        """Standalone Qt Quick wrapper; keeps the legacy page API."""
 
         roomStatus = Signal(bool, str)
         completed = Signal(str, object)

@@ -106,12 +106,12 @@ class ImportCompletionTests(unittest.TestCase):
     def test_import_anchor_is_quick_and_preserves_enabled_action(self):
         from PySide6.QtWidgets import QApplication
         from tests.unit.legacy_server_center import ServerCenter
-        from launcher_app.ui.workspace.quick_surface import QuickSurface
+        from launcher_app.ui.workspace.quick_window import QuickWindow
         app = QApplication.instance() or QApplication([])
         with patch.object(ServerCenter, 'choose_import', autospec=True) as choose:
             panel = ServerCenter()
             try:
-                self.assertIsInstance(panel.import_btn, QuickSurface)
+                self.assertIsInstance(panel.import_btn, QuickWindow)
                 panel.import_btn.click()
                 choose.assert_called_once_with(panel)
                 panel.import_btn.setEnabled(False)

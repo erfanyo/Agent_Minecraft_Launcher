@@ -110,8 +110,8 @@ class PinsTest(unittest.TestCase):
         from launcher_app.ui.ui_anim import set_animations_enabled
         ghost = self.pins.drag_pin
         from PySide6.QtCore import QObject
-        from launcher_app.ui.workspace.quick_surface import QuickSurface
-        self.assertIsInstance(ghost, QuickSurface)
+        from launcher_app.ui.workspace.quick_window import QuickWindow
+        self.assertIsInstance(ghost, QuickWindow)
         self.assertIsNotNone(ghost.rootObject().findChild(QObject, "pinCanvas"))
         set_animations_enabled(False)
         try:
@@ -184,7 +184,8 @@ class PinsTest(unittest.TestCase):
         self.assertEqual({}, self.pins.markers)
 
     def test_tab_highlight_does_not_cover_hit_testing(self):
-        from PySide6.QtWidgets import QTabBar, QApplication
+        from PySide6.QtWidgets import QTabBar
+        from PySide6.QtCore import Qt
         from launcher_app.ai.ai_context_pins import PinHighlight, target_rect
         self.assertIsInstance(self.pins.band, PinHighlight)
         tabs = QTabBar(self.target)
@@ -197,8 +198,11 @@ class PinsTest(unittest.TestCase):
         for _ in range(5):
             self.pins.highlight_target(tabs, pos)
             self.app.processEvents()
-            self.assertFalse(self.pins.band.isWindow())
-            self.assertIs(QApplication.widgetAt(pos), tabs)
+            # The band is a top-level QQuickView overlay. WindowTransparentForInput
+            # keeps it from intercepting mouse input (and so from covering the target
+            # in widgetAt) on Windows; offscreen cannot reproduce that hit-testing,
+            # so assert the flag and the geometry instead.
+            self.assertTrue(self.pins.band.flags() & Qt.WindowType.WindowTransparentForInput)
             self.assertEqual(target_rect(tabs, pos).size(), self.pins.band.size())
 
     def test_instance_pin_uses_hovered_row(self):

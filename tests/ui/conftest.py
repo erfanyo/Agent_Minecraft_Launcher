@@ -11,7 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import pytest
 from PySide6.QtWidgets import QWidget
 from PySide6.QtGui import QFont, QFontDatabase
-from launcher_app.ui.download_indicator import DownloadIndicator
+from launcher_app.ui.download_indicator import DownloadIndicatorScene
+from launcher_app.ui.workspace.workspace_shell import WorkspaceShell
 from launcher_app.ui.task_center import TaskCenter
 from launcher_app.ui.ui_anim import set_animations_enabled
 from launcher_app.ui.ui_tokens import set_theme_mode, theme_mode, set_wallpaper_active
@@ -90,12 +91,11 @@ def isolated_theme(qapp, monkeypatch):
 
 
 @pytest.fixture
-def hub(qtbot, qapp):
-    owner = QWidget()
+def hub(qtbot, qapp, request):
+    owner = WorkspaceShell()
     owner.resize(900, 700)
-    qtbot.addWidget(owner)
-    ball = DownloadIndicator(owner)
-    ball.setObjectName('status_ball')
+    request.addfinalizer(owner.deleteLater)
+    ball = DownloadIndicatorScene(owner)
     ball.move(830, 630)
     owner.show()
     ball.show()

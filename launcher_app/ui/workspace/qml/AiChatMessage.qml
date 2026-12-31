@@ -156,12 +156,12 @@ Item {
         AiChatTable { colors: message.colors }
     }
 
-    Menu {
+    AppMenu {
         id: menu
         popupType: Popup.Window
-        MenuItem { text: message.labels.copy; enabled: message.hasSelection; onTriggered: message.copyRequested() }
-        MenuItem { text: message.labels.all; onTriggered: message.selectAllRequested() }
-        MenuItem {
+        AppMenuItem { text: message.labels.copy; enabled: message.hasSelection; onTriggered: message.copyRequested() }
+        AppMenuItem { text: message.labels.all; onTriggered: message.selectAllRequested() }
+        AppMenuItem {
             text: message.labels.quote
             visible: message.focusMode && message.hasSelection
             height: visible ? implicitHeight : 0

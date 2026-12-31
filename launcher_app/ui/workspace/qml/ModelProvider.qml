@@ -51,9 +51,11 @@ Rectangle {
                 implicitWidth: 9; implicitHeight: 9; radius: 5
                 color: card.reachable ? card.host.colors.success : card.host.colors.danger
                 HoverHandler { id: hover }
-                ToolTip.visible: hover.hovered
-                ToolTip.text: card.reachable ? card.host.labels.available
-                    : (card.reachMessage || card.host.labels.unreachable)
+                AppToolTip {
+                    visible: hover.hovered
+                    text: card.reachable ? card.host.labels.available
+                        : (card.reachMessage || card.host.labels.unreachable)
+                }
             }
             ActionButton { colors: card.host.colors; text: card.expanded ? card.host.labels.fold : card.host.labels.edit; onClicked: { card.expanded = !card.expanded; card.host.expandedProvider(card.pid,card.expanded) } }
             ActionButton { colors: card.host.colors; text: card.host.labels.remove; onClicked: card.host.removeProvider(card.pid) }

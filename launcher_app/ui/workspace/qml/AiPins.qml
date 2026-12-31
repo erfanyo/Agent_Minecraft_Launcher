@@ -19,8 +19,7 @@ ColumnLayout {
         Layout.fillWidth: true
         colors: panel.colors
         text: panel.pinText
-        ToolTip.text: panel.pinTip
-        ToolTip.visible: hovered
+        tipText: panel.pinTip
         onClicked: panel.keyboardCapture()
     }
     signal keyboardCapture()
@@ -32,7 +31,7 @@ ColumnLayout {
             required property int index
             id: row
             Layout.fillWidth: true
-            ActionButton { Layout.fillWidth: true; colors: panel.colors; text: row.modelData.name; ToolTip.text: row.modelData.tip; ToolTip.visible: hovered; onClicked: panel.recordAction(row.index,"locate") }
+            ActionButton { Layout.fillWidth: true; colors: panel.colors; text: row.modelData.name; tipText: row.modelData.tip; onClicked: panel.recordAction(row.index,"locate") }
             ActionButton { colors: panel.colors; text: panel.detailText; onClicked: panel.recordAction(row.index,"preview") }
             ActionButton { colors: panel.colors; text: "×"; onClicked: panel.recordAction(row.index,"remove") }
         }

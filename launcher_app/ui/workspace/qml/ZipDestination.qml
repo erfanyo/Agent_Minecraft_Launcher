@@ -48,8 +48,10 @@ Rectangle {
                 text: page.directory
                 Component.onCompleted: cursorPosition = 0
                 hoverEnabled: true
-                ToolTip.visible: hovered
-                ToolTip.text: text
+                AppToolTip {
+                    visible: parent.hovered && parent.text.length > 0
+                    text: parent.text
+                }
             }
             ActionButton { colors: page.colors; text: page.labels.browse; onClicked: page.browse() }
         }

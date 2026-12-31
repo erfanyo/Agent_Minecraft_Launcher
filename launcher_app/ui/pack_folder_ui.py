@@ -184,9 +184,9 @@ def pack_folder_scene(folder, **kwargs):
 def __getattr__(name):
     if name != 'PackFolderPanel':
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class PackFolderPanel(QuickSurface):
+    class PackFolderPanel(QuickWindow):
         """一个内容包目录的管理面板。
 
         参数:

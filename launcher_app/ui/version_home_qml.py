@@ -95,6 +95,8 @@ class _HomeActionQml(QObject):
 
     def setToolTip(self, text):
         self._tooltip = text
+        # QML 的悬停提示由 ActionButton.tipText 驱动(统一主题化 AppToolTip)。
+        self.form.setProperty("tipText", str(text or ""))
 
     def setEnabled(self, value):
         self.form.setProperty("enabled", bool(value))
@@ -427,9 +429,9 @@ def __getattr__(name):
     # Legacy QQuickWidget wrapper; production uses VersionHomeScene in the shared shell.
     if name != "VersionHomeQml":
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class VersionHomeQml(VersionHomeSceneMixin, QuickSurface):
+    class VersionHomeQml(VersionHomeSceneMixin, QuickWindow):
         """Home page rendered by the shared VersionHome.qml scene."""
 
         open_instance_manager_requested = Signal(object)

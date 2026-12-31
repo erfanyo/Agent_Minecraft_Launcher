@@ -29,8 +29,7 @@ ColumnLayout {
                 colors: panel.colors
                 visible: !modelData.focusOnly || panel.focusMode
                 text: modelData.text
-                ToolTip.text: modelData.tip
-                ToolTip.visible: hovered
+                tipText: modelData.tip
                 onClicked: panel.action(modelData.key)
             }
         }

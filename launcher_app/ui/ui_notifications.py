@@ -1,6 +1,6 @@
 """Explicit notification routing: task notices, inline feedback, local choices."""
 from launcher_app.core.i18n import t
-from PySide6.QtCore import QEvent, QEventLoop, QTimer, QPoint
+from PySide6.QtCore import QEvent, QEventLoop, QTimer, Qt
 from PySide6.QtGui import QCursor, QGuiApplication
 from launcher_app.ui.dialog_buttons import StandardButton
 
@@ -49,19 +49,17 @@ def task_warning(parent, title, message):
     return task_notice(parent, title, message, error=True)
 
 
-def _local_card(parent, title, message, labels, anchor):
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+def _quick_notice(parent, title, message, labels, anchor):
+    """Non-blocking Qt Quick notice for full-QML roots without an inline area."""
+    from launcher_app.ui.workspace.quick_window import QuickWindow
     root = parent.window()
-    card = QuickSurface("Confirmation.qml", dict(heading=title, message=str(message), choices=labels), root)
+    card = QuickWindow("Confirmation.qml", dict(heading=title, message=str(message), choices=labels))
+    card.setFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
+                  | Qt.WindowType.WindowStaysOnTopHint)
     card.resize(min(420, root.width()), min(200, root.height()))
-    origin = root.mapFromGlobal(QCursor.pos())
-    anchor = anchor or QGuiApplication.focusObject()
-    if anchor and anchor.window() is root:
-        origin = anchor.mapTo(root, QPoint(0, anchor.height() + 4))
-        if origin.y() + card.height() > root.height():
-            origin.setY(anchor.mapTo(root, QPoint()).y() - card.height() - 4)
-    card.move(max(0, min(origin.x(), root.width() - card.width())),
-              max(0, min(origin.y(), root.height() - card.height())))
+    pos = QCursor.pos()
+    card.move(max(0, pos.x()), max(0, pos.y()))
+    card.setParent(root)
     return card
 
 
@@ -82,7 +80,7 @@ def inline_notice(parent, title, message, *, anchor=None, kind='information'):
         from launcher_app.ui.confirmation import modal_choice
         modal_choice(parent, title, str(message), [t("关闭")])
         return None
-    prompt = _local_card(parent, title, message, [t("关闭")], anchor)
+    prompt = _quick_notice(parent, title, message, [t("关闭")], anchor)
     prompt.setObjectName("local_notification")
     root._inline_notification = prompt
     prompt.rootObject().chosen.connect(lambda _: prompt.hide())
@@ -104,11 +102,6 @@ def action_question(parent, title, message, buttons=None, default=None, *,
                     anchor=None, yes_text='确认', no_text='取消', kind='question'):
     """Immediate Yes/No confirmation next to the action; never enters task hub."""
     root = parent.window() if hasattr(parent, "window") else None
-    if root is not None and not _is_widget(root):
-        from launcher_app.ui.confirmation import modal_question
-        return modal_question(parent, title, message, buttons or
-                              (StandardButton.Yes | StandardButton.No),
-                              default, yes_text=yes_text, no_text=no_text)
     from launcher_app.ui.task_center import task_center_for
     supported = StandardButton.Yes | StandardButton.No
     if (task_center_for(parent) is None or not notifications_enabled()
@@ -116,7 +109,7 @@ def action_question(parent, title, message, buttons=None, default=None, *,
         from launcher_app.ui.confirmation import modal_question
         return modal_question(parent, title, message, buttons or supported, default,
                               yes_text=yes_text, no_text=no_text)
-    prompt = _local_card(parent, title, message, [yes_text, no_text], anchor)
+    prompt = _quick_notice(parent, title, message, [yes_text, no_text], anchor)
     prompt.setObjectName("local_action_confirmation")
     loop = QEventLoop()
     answer = [False]

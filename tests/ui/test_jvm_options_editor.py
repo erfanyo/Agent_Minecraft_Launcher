@@ -13,9 +13,9 @@ def click(widget, name):
     QTest.mouseClick(widget, Qt.LeftButton, pos=control.mapToScene(control.boundingRect().center()).toPoint())
 
 
-def test_advanced_switch_only_folds_and_preserves_args(qtbot):
+def test_advanced_switch_only_folds_and_preserves_args(qtbot, request):
     widget = editor("-XX:+UseG1GC")
-    qtbot.addWidget(widget)
+    request.addfinalizer(widget.deleteLater)
     widget.resize(450, widget.height())
     widget.show()
     root = widget.rootObject()
@@ -25,11 +25,12 @@ def test_advanced_switch_only_folds_and_preserves_args(qtbot):
     root.setProperty("jvmArguments", '-Dname="My Pack"')
     click(widget, "jvmAdvanced")
     assert not widget.isChecked() and widget.values() == '-Dname="My Pack"'
+    widget.close()
 
 
-def test_instance_inheritance_preserves_custom_text(qtbot):
+def test_instance_inheritance_preserves_custom_text(qtbot, request):
     widget = editor(None, instance=True)
-    qtbot.addWidget(widget)
+    request.addfinalizer(widget.deleteLater)
     widget.resize(450, widget.height())
     widget.show()
     widget.setChecked(True)
@@ -44,11 +45,12 @@ def test_instance_inheritance_preserves_custom_text(qtbot):
     assert widget.values() is None
     click(widget, "jvmInherit")
     assert widget.values() == "-XX:+UseZGC"
+    widget.close()
 
 
-def test_keyboard_and_validation_when_collapsed(qtbot):
+def test_keyboard_and_validation_when_collapsed(qtbot, request):
     widget = editor("-Xmx8G")
-    qtbot.addWidget(widget)
+    request.addfinalizer(widget.deleteLater)
     widget.show()
     widget.rootObject().findChild(QObject, "jvmAdvanced").forceActiveFocus()
     QTest.keyClick(widget, Qt.Key_Space)

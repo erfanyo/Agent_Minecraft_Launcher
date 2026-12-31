@@ -15,7 +15,7 @@ SettingsPage {
     signal restartRequested()
     component Hint: Label { Layout.fillWidth: true; wrapMode: Text.Wrap; textFormat: Text.PlainText; color: page.colors.muted }
     Hint { text: labels.hint }
-    ActionButton { colors: page.colors; text: labels.restart; ToolTip.visible: hovered; ToolTip.text: labels.restartHint; onClicked: page.restartRequested() }
+    ActionButton { colors: page.colors; text: labels.restart; tipText: labels.restartHint; onClicked: page.restartRequested() }
     SettingsPage.PreferenceSwitch {
         id: gate
         colors: page.colors; text: labels.thirdParty; checked: page.thirdParty
@@ -59,7 +59,10 @@ SettingsPage {
                             colors: page.colors; text: entry.modelData.name
                             checked: !!page.enabledPlugins[entry.modelData.id]
                             Accessible.name: entry.modelData.accessibleName
-                            ToolTip.visible: hovered && entry.modelData.tip.length > 0; ToolTip.text: entry.modelData.tip
+                            AppToolTip {
+                                visible: parent.hovered && entry.modelData.tip.length > 0
+                                text: entry.modelData.tip
+                            }
                             onToggled: page.toggledPlugin(entry.modelData.id, checked)
                         }
                         ActionButton { visible: entry.modelData.settings; colors: page.colors; text: "⚙"; Accessible.name: page.labels.settings; onClicked: page.settingsRequested(entry.modelData.id) }

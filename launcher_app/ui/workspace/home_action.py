@@ -8,9 +8,9 @@ from PySide6.QtCore import QEvent, QPoint, Signal
 def __getattr__(name):
     if name != 'HomeAction':
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class HomeAction(QuickSurface):
+    class HomeAction(QuickWindow):
         clicked = Signal()
         more_requested = Signal(QPoint)
         commandChosen = Signal(str)
@@ -52,9 +52,10 @@ def __getattr__(name):
             if self.isEnabled():
                 self.rootObject().click()
 
-        def changeEvent(self, event):
-            super().changeEvent(event)
-            if event.type() == QEvent.EnabledChange and self.rootObject():
-                self.rootObject().setEnabled(self.isEnabled())
+        def setEnabled(self, on):
+            super().setEnabled(on)
+            root = self.rootObject()
+            if root is not None:
+                root.setProperty("enabled", bool(on))
     globals()['HomeAction'] = HomeAction
     return HomeAction

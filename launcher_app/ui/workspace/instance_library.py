@@ -86,9 +86,9 @@ def __getattr__(name):
     # Legacy QQuickWidget library wrapper; production uses shared QML scenes.
     if name != "InstanceLibrary":
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class InstanceLibrary(InstanceLibraryController, QuickSurface):
+    class InstanceLibrary(InstanceLibraryController, QuickWindow):
         menu_requested = Signal(object, QPoint)
         command_requested = Signal(object, str)
 

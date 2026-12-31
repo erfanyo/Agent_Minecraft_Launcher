@@ -1121,9 +1121,9 @@ def __getattr__(name):
     # Legacy QQuickWidget wrapper; production uses SettingsCenterScene in the shared shell.
     if name != "SettingsCenter":
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class SettingsCenter(SettingsCenterController, QuickSurface):
+    class SettingsCenter(SettingsCenterController, QuickWindow):
         applied = Signal()   # 保存后发出,主窗口据此刷新(set_ui_mode / ai_dock 等)
         visual_changed = Signal()  # 轻量外观设置已自动保存，只刷新外观，不重扫实例
         wallpaper_preview = Signal(int, int)  # mask percent, blur radius

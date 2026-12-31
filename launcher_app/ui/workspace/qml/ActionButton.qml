@@ -26,6 +26,9 @@ Button {
     Keys.onReturnPressed: event => { if (!event.isAutoRepeat) click() }
     Keys.onEnterPressed: event => { if (!event.isAutoRepeat) click() }
     required property var colors
+    // 统一悬停提示文本;为空时退回"文字被截断才提示"的默认行为。
+    property string tipText: ""
+    property bool tipEnabled: true
     property real slideOffset: 0
     property bool primary: false
     property bool selected: false
@@ -72,6 +75,9 @@ Button {
         Behavior on xScale { NumberAnimation { duration: 125; easing.type: Easing.OutCubic } }
         Behavior on yScale { NumberAnimation { duration: 155; easing.type: Easing.OutBack } }
     }]
-    ToolTip.visible: hovered && contentItem === caption && caption.truncated
-    ToolTip.text: text
+    AppToolTip {
+        visible: button.hovered && button.tipEnabled
+                 && (button.tipText.length > 0 || (button.contentItem === caption && caption.truncated))
+        text: button.tipText.length > 0 ? button.tipText : button.text
+    }
 }

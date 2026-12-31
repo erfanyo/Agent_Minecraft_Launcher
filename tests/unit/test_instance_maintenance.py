@@ -105,10 +105,10 @@ class MaintenanceTests(unittest.TestCase):
 if __name__ == '__main__':
     unittest.main()
 
-def test_instance_pages_follow_selection_without_overwriting_other_options(tmp_path, qtbot):
+def test_instance_pages_follow_selection_without_overwriting_other_options(tmp_path, qtbot, request):
     from launcher_app.ui.instance_manager import InstanceManagerDialog
     details = InstanceManagerDialog()
-    qtbot.addWidget(details)
+    request.addfinalizer(details.deleteLater)
     for name in ("first", "second"):
         folder = tmp_path / "versions" / name
         folder.mkdir(parents=True)
@@ -130,7 +130,7 @@ def test_instance_pages_follow_selection_without_overwriting_other_options(tmp_p
     assert json.loads((tmp_path / "versions/first/launch_options.json").read_text())["memory_gb"] == 5
     assert json.loads((tmp_path / "versions/second/launch_options.json").read_text())["memory_gb"] == 7
 
-def test_backup_page_uses_selected_instance_and_requires_confirmation(tmp_path, qtbot, monkeypatch):
+def test_backup_page_uses_selected_instance_and_requires_confirmation(tmp_path, qtbot, monkeypatch, request):
     from launcher_app.ui.instance_backups import InstanceBackups
     folder = tmp_path / "versions" / "sample"
     world = folder / "saves" / "World 1"
@@ -138,7 +138,7 @@ def test_backup_page_uses_selected_instance_and_requires_confirmation(tmp_path, 
     (world / "level.dat").write_bytes(b"test")
     opened = []
     page = InstanceBackups("sample", folder, str(tmp_path), False, opened.append)
-    qtbot.addWidget(page)
+    request.addfinalizer(page.deleteLater)
     page.root.setProperty("selectedSave", world.name)
     page.root.openSave.emit()
     assert opened == [str(world)]
@@ -157,7 +157,7 @@ def test_backup_page_uses_selected_instance_and_requires_confirmation(tmp_path, 
     assert not world.exists()
 
 
-def test_backup_page_uses_inline_delete_confirmation(tmp_path, qtbot):
+def test_backup_page_uses_inline_delete_confirmation(tmp_path, qtbot, request):
     from PySide6.QtCore import QObject
     from launcher_app.ui.instance_backups import InstanceBackups
     folder = tmp_path / "versions" / "sample"
@@ -165,7 +165,7 @@ def test_backup_page_uses_inline_delete_confirmation(tmp_path, qtbot):
     world.mkdir(parents=True)
     (world / "level.dat").write_bytes(b"test")
     page = InstanceBackups("sample", folder, str(tmp_path), False, lambda p: None)
-    qtbot.addWidget(page)
+    request.addfinalizer(page.deleteLater)
     page.root.makeBackup.emit()
     backups = list(page.backups_dir.iterdir())
     assert len(backups) == 1
@@ -190,13 +190,13 @@ def test_backup_page_uses_inline_delete_confirmation(tmp_path, qtbot):
     assert not world.exists()
 
 
-def test_invalid_instance_options_leave_file_intact(tmp_path, qtbot, monkeypatch):
+def test_invalid_instance_options_leave_file_intact(tmp_path, qtbot, monkeypatch, request):
     from launcher_app.ui import instance_launch_options as module
     options_path = tmp_path / "launch_options.json"
     original = '{"memory_gb": 4, "extra": true}'
     options_path.write_text(original)
     page = module.InstanceLaunchOptions(tmp_path, "1.20.1", lambda: None)
-    qtbot.addWidget(page)
+    request.addfinalizer(page.deleteLater)
     page.editor.setProperty("inherited", False)
     page.editor.setProperty("jvmArguments", "-Xmx20G")
     page.root.save.emit()

@@ -6,15 +6,15 @@ from PySide6.QtCore import QObject
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLabel
 
-from launcher_app.ui.workspace.quick_surface import QuickSurface
+from launcher_app.ui.workspace.quick_window import QuickWindow
 from settings.center import SettingsCenter, SettingsCenterController
 
 
-def make_center(qtbot, settings=None, initial_tab=None):
+def make_center(qtbot, request, settings=None, initial_tab=None):
     with patch.object(SettingsCenter, "_refresh_java_list"), \
          patch("launcher_app.extensions.plugin_manager.discover_plugins_meta", return_value={}):
         center = SettingsCenter(settings or {}, initial_tab=initial_tab)
-    qtbot.addWidget(center)
+    request.addfinalizer(center.deleteLater)
     return center
 
 
@@ -24,16 +24,50 @@ def visible_pages(center):
             and handle.rootObject() is not None and handle.rootObject().property("visible")]
 
 
-def test_custom_color_picker_uses_qml_color_dialog(qtbot):
-    center = make_center(qtbot, {})
+def test_custom_color_picker_uses_qml_color_dialog(qtbot, request):
+    center = make_center(qtbot, request, {})
     center._pick_color('accent', '强调色')
     assert center.appearance.property('colorSlot') == 'accent'
     center._color_picked('accent', '#123456')
     assert center.settings['ui_custom_colors']['accent'] == '#123456'
 
 
-def test_settings_dropdown_closes_when_settings_page_scrolls(qtbot, qapp):
-    center = make_center(qtbot, {}, initial_tab="语言")
+def test_custom_colors_retheme_refreshes_qml_surfaces(qtbot, qapp, request):
+    """自定义配色后 _retheme 的 refresh_theme 必须连 QML 场景一起推新,
+    否则 QML 图标色/选中打底色停留在旧配色(缺陷回归)。"""
+    from PySide6.QtGui import QColor
+    from launcher_app.ui.ui_style import refresh_theme
+    from launcher_app.ui.ui_tokens import get_custom_colors, set_custom_colors
+
+    def argb(value):
+        return QColor(value).name(QColor.NameFormat.HexArgb).lower()
+
+    center = make_center(qtbot, request, {})
+    center.show()
+    QTest.qWait(150)
+    previous = get_custom_colors()
+    try:
+        set_custom_colors({"accent": "#ff0000", "text": "#00ff00"})
+        refresh_theme()
+        qapp.processEvents()
+        QTest.qWait(80)
+        root = center.surface.rootObject()
+        assert root.property("colors")["accent"].lower() == argb("#ff0000")
+        assert root.property("colors")["text"].lower() == argb("#00ff00")
+        # 子页根同样收到新配色(懒加载页先构建再断言)。
+        assert center.shell.switch_by_label("Java")
+        QTest.qWait(120)
+        for handle in visible_pages(center):
+            assert handle.rootObject().property("colors")["accent"].lower() == argb("#ff0000")
+            assert handle.rootObject().property("colors")["text"].lower() == argb("#00ff00")
+    finally:
+        set_custom_colors(previous)
+        refresh_theme()
+        qapp.processEvents()
+
+
+def test_settings_dropdown_closes_when_settings_page_scrolls(qtbot, qapp, request):
+    center = make_center(qtbot, request, {}, initial_tab="语言")
     center.resize(700, 360)
     center.show()
     QTest.qWait(180)
@@ -52,13 +86,13 @@ def test_settings_dropdown_closes_when_settings_page_scrolls(qtbot, qapp):
 
 
 def test_settings_center_is_one_shared_quick_scene(qtbot, qapp, request):
-    center = make_center(qtbot, {"ai_configured": True})
+    center = make_center(qtbot, request, {"ai_configured": True})
     center.resize(1080, 760)
     center.show()
     QTest.qWait(180)
     root = center.surface.rootObject()
     assert root is not None and root.property("objectName") == "settingsCenter"
-    assert isinstance(center, QuickSurface)
+    assert isinstance(center, QuickWindow)
     assert center.findChildren(QLabel) == []
     assert root.property("width") == center.width()
 
@@ -118,7 +152,7 @@ def test_settings_center_is_one_shared_quick_scene(qtbot, qapp, request):
     # The shared palette reaches every page root when the theme changes.
     from launcher_app.ui.ui_style import refresh_theme
     from launcher_app.ui.ui_tokens import set_theme_mode, theme_mode
-    from launcher_app.ui.workspace.quick_surface import refresh_surfaces
+    from launcher_app.ui.workspace.quick_theme import refresh_surfaces
     previous = theme_mode()
     try:
         before = root.property("colors")["bg1"]
@@ -149,7 +183,7 @@ def test_settings_center_is_one_shared_quick_scene(qtbot, qapp, request):
 
 
 def test_settings_initial_tab_and_narrow_layout(qtbot, qapp, request):
-    center = make_center(qtbot, {}, initial_tab="语言")
+    center = make_center(qtbot, request, {}, initial_tab="语言")
     center.resize(700, 560)
     center.show()
     QTest.qWait(180)
@@ -185,8 +219,8 @@ def test_settings_initial_tab_and_narrow_layout(qtbot, qapp, request):
     assert center.grab().save(str(folder / "narrow-appearance.png"))
 
 
-def test_security_section_contains_archive_check_and_browser_assistant(qtbot, qapp):
-    center = make_center(qtbot, {})
+def test_security_section_contains_archive_check_and_browser_assistant(qtbot, qapp, request):
+    center = make_center(qtbot, request, {})
     assert center.shell.switch_by_label("安全")
     QTest.qWait(100)
     root = center.security_page.rootObject()
@@ -200,7 +234,7 @@ def test_security_section_contains_archive_check_and_browser_assistant(qtbot, qa
     assert center.browser_page is center.security_page
 
 
-def test_plugin_qml_settings_page_mounts_in_shared_scene(qtbot, qapp):
+def test_plugin_qml_settings_page_mounts_in_shared_scene(qtbot, qapp, request):
     from launcher_app.extensions.qml_page import QmlPage, QmlPageBuilder
 
     source = ('import QtQuick\n'
@@ -219,7 +253,7 @@ def test_plugin_qml_settings_page_mounts_in_shared_scene(qtbot, qapp):
          patch("launcher_app.extensions.plugin_manager.plugin_settings_page",
                return_value=QmlPageBuilder(descriptor)):
         center = SettingsCenter({})
-    qtbot.addWidget(center)
+    request.addfinalizer(center.deleteLater)
     center.resize(900, 620)
     center.show()
     QTest.qWait(150)

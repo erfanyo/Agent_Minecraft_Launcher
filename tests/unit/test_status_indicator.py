@@ -2,8 +2,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
-from PySide6.QtTest import QTest
+from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import QApplication, QPlainTextEdit, QWidget
 
 from launcher_app.ui.download_indicator import (DownloadIndicator, _paint_color,
@@ -42,10 +41,14 @@ def test_status_ball_states_and_drag():
     ball.set_persistent_failure(False)
     assert view.property("symbol") == "?"
 
-    QTest.mousePress(ball, Qt.MouseButton.LeftButton, pos=ball.rect().center())
-    QTest.mouseMove(ball, ball.rect().center() + ball.rect().topLeft() + ball.rect().center())
-    QTest.mouseRelease(ball, Qt.MouseButton.LeftButton, pos=ball.rect().center())
+    # offscreen does not deliver mouse events to QQuickView, so drive the drag
+    # through QML: move the ball, then emit dragFinished (what the QML MouseArea
+    # fires on release).
+    ball.move(120, 60)
+    view.dragFinished.emit(0.5, 0.5)
+    assert ball.pos() == QPoint(120, 60)
     assert ball.parentWidget() is parent
+    assert ball._relative_position == (0.5, 0.5)
     app.processEvents()
 
 

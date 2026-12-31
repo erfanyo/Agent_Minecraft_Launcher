@@ -3,6 +3,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
 
 from launcher_app.ai.assistant_ui import _ChatInput
 from launcher_app.ai.chat_view import ChatEntry, ChatView
@@ -10,7 +11,7 @@ from launcher_app.ai.chat_view import ChatEntry, ChatView
 
 def test_compact_chat_layout_and_visual_artifacts(qtbot, qapp, request):
     view = ChatView()
-    qtbot.addWidget(view)
+    request.addfinalizer(lambda s=view: (s.close(), s.deleteLater(), QApplication.processEvents()))
     composer = _ChatInput(view)
     view.resize(480, 640)
     view.show()
@@ -45,9 +46,9 @@ def test_compact_chat_layout_and_visual_artifacts(qtbot, qapp, request):
     }, indent=2), encoding="utf-8")
 
 
-def test_shared_history_uses_native_rows_and_preserves_selection(qtbot, qapp):
+def test_shared_history_uses_native_rows_and_preserves_selection(qtbot, qapp, request):
     view = ChatView()
-    qtbot.addWidget(view)
+    request.addfinalizer(lambda s=view: (s.close(), s.deleteLater(), QApplication.processEvents()))
     view.resize(420, 200)
     view.show()
     entries = [ChatEntry("amcl", "Session ready"), ChatEntry("user", "Hello")]
@@ -82,9 +83,9 @@ def test_shared_history_uses_native_rows_and_preserves_selection(qtbot, qapp):
     assert scroll.property("contentY") == 40
 
 
-def test_native_message_actions_and_streaming_delegate(qtbot, qapp):
+def test_native_message_actions_and_streaming_delegate(qtbot, qapp, request):
     view = ChatView()
-    qtbot.addWidget(view)
+    request.addfinalizer(lambda s=view: (s.close(), s.deleteLater(), QApplication.processEvents()))
     view.resize(520, 420)
     view.show()
     entries = [ChatEntry("ai", "first\nsecond"),
@@ -111,9 +112,9 @@ def test_native_message_actions_and_streaming_delegate(qtbot, qapp):
     assert scroll.property("count") == 3
 
 
-def test_question_free_text_and_reset(qtbot):
+def test_question_free_text_and_reset(qtbot, request):
     view = ChatView()
-    qtbot.addWidget(view)
+    request.addfinalizer(lambda s=view: (s.close(), s.deleteLater(), QApplication.processEvents()))
     panel = _ChatInput(view)
     view.resize(360, 100)
     replies = []
@@ -138,12 +139,12 @@ def test_question_free_text_and_reset(qtbot):
     panel.area.setProperty("skinEditor", False)
     assert panel.area.property("extraHeight") == collapsed_height
 
-def test_composer_draft_keys_and_clipboard_image(qtbot, qapp):
+def test_composer_draft_keys_and_clipboard_image(qtbot, qapp, request):
     from PySide6.QtGui import QImage
     from launcher_app.ai.assistant_ui import _ChatInput
 
     view = ChatView()
-    qtbot.addWidget(view)
+    request.addfinalizer(lambda s=view: (s.close(), s.deleteLater(), QApplication.processEvents()))
     composer = _ChatInput(view)
     view.resize(480, 140)
     view.show()
@@ -179,10 +180,10 @@ def test_composer_draft_keys_and_clipboard_image(qtbot, qapp):
     finally:
         qapp.clipboard().clear()
 
-def test_running_composer_stops_without_sending_draft(qtbot):
+def test_running_composer_stops_without_sending_draft(qtbot, request):
     from launcher_app.ai.assistant_ui import _ChatInput
     view = ChatView()
-    qtbot.addWidget(view)
+    request.addfinalizer(lambda s=view: (s.close(), s.deleteLater(), QApplication.processEvents()))
     composer = _ChatInput(view)
     composer.setText("next message")
     composer.set_has_model(False)
@@ -195,9 +196,9 @@ def test_running_composer_stops_without_sending_draft(qtbot):
     assert composer.form.findChild(QObject, "send") is not None
 
 
-def test_archive_uses_structured_native_rows_in_narrow_view(qtbot, qapp):
+def test_archive_uses_structured_native_rows_in_narrow_view(qtbot, qapp, request):
     view = ChatView()
-    qtbot.addWidget(view)
+    request.addfinalizer(lambda s=view: (s.close(), s.deleteLater(), QApplication.processEvents()))
     view.resize(280, 420)
     view.rootObject().setCurrentIndex(1)
     view.show()

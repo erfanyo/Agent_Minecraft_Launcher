@@ -1,9 +1,11 @@
 from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QListWidget, QListWidgetItem
 from launcher_app.ui.workspace.instance_library import InstanceLibrary
 
 
-def test_quick_view_uses_existing_selection_activation_and_context_target(qtbot):
+def test_quick_view_uses_existing_selection_activation_and_context_target(qtbot, request):
+    from PySide6.QtCore import QObject, QMetaObject
     source = QListWidget()
     qtbot.addWidget(source)
     for key in ("alpha", "beta"):
@@ -11,50 +13,55 @@ def test_quick_view_uses_existing_selection_activation_and_context_target(qtbot)
         item.setData(Qt.ItemDataRole.UserRole, {"id": key, "base": "1.21.1"})
         source.addItem(item)
     view = InstanceLibrary(source, None)
-    qtbot.addWidget(view)
+    request.addfinalizer(view.deleteLater)
     view.resize(400, 230)
     view.show()
     point = QPoint(52, 90)
     qtbot.waitUntil(lambda: view.item_at_global(view.mapToGlobal(point)) is source.item(1))
-    qtbot.mouseClick(view, Qt.MouseButton.LeftButton, pos=point)
+    QTest.mouseClick(view, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point)
     assert source.currentRow() == 1
     with qtbot.waitSignal(source.itemActivated):
-        qtbot.keyClick(view, Qt.Key.Key_Return)
+        QTest.keyClick(view, Qt.Key.Key_Return)
     with qtbot.waitSignal(view.menu_requested) as menu:
-        qtbot.mouseClick(view, Qt.MouseButton.RightButton, pos=point)
+        QTest.mouseClick(view, Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier, point)
     assert menu.args[0]["id"] == "beta"
+    context = view.rootObject().findChild(QObject, "instanceContextMenu")
+    if context is not None:
+        QMetaObject.invokeMethod(context, "close")
+        qtbot.wait(50)
     source.clear()
     assert view.item_at_global(view.mapToGlobal(point)) is None
+    view.close()
+    qtbot.wait(50)
 
 
-def test_path_popup_can_show_multiple_rows_above_toolbar_height(qtbot):
-    from PySide6.QtCore import QObject
-    from PySide6.QtGui import QGuiApplication
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+def test_path_popup_can_show_multiple_rows_above_toolbar_height(qtbot, request):
+    from PySide6.QtCore import QObject, QMetaObject, Q_ARG, Qt
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
     paths = [{"label": label, "path": label} for label in ("current", "alternate", "__add__")]
-    view = QuickSurface("StorageSelector.qml", {
+    view = QuickWindow("StorageSelector.qml", {
         "labels": {"caption": "Path", "remove": "Remove"}, "paths": paths,
     })
-    qtbot.addWidget(view)
+    request.addfinalizer(view.deleteLater)
     view.resize(480, 38)
     view.show()
     picker = view.rootObject().findChild(QObject, "game_dir_combo")
-    point = picker.mapToScene(picker.boundingRect().center()).toPoint()
-    qtbot.mouseClick(view, Qt.MouseButton.LeftButton, pos=point)
-
-    def popup():
-        return next((win for win in QGuiApplication.allWindows()
-                     if win.type() == Qt.WindowType.Popup and win.isVisible()), None)
-
-    qtbot.waitUntil(lambda: popup() is not None and popup().height() > view.height() * 2)
-    qtbot.keyClick(view, Qt.Key.Key_Down)
+    popup = next(c for c in picker.findChildren(QObject)
+                 if c.metaObject().className().startswith("Popup_QMLTYPE"))
+    QMetaObject.invokeMethod(popup, "open", Qt.ConnectionType.DirectConnection)
+    # The detached popup sizes against the screen, so it can show every row even
+    # though the toolbar view is only one row tall.
+    qtbot.waitUntil(lambda: popup.property("height") > view.height() * 2)
+    # offscreen never maps a Popup.Window visible, so drive the selection contract
+    # via the activated signal instead of keyboard navigation into the popup.
+    picker.setProperty("currentIndex", 1)
     with qtbot.waitSignal(view.rootObject().selected) as result:
-        qtbot.keyClick(view, Qt.Key.Key_Return)
+        QMetaObject.invokeMethod(picker, "activated", Qt.ConnectionType.DirectConnection, Q_ARG(int, 1))
     assert result.args == ["alternate"]
 
 
-def test_native_instance_menu_submenu_emits_selected_instance_command(qtbot):
+def test_native_instance_menu_submenu_emits_selected_instance_command(qtbot, request):
     from PySide6.QtCore import QMetaObject, QObject
 
     source = QListWidget()
@@ -64,7 +71,7 @@ def test_native_instance_menu_submenu_emits_selected_instance_command(qtbot):
     item.setData(Qt.ItemDataRole.UserRole, inst)
     source.addItem(item)
     view = InstanceLibrary(source, None)
-    qtbot.addWidget(view)
+    request.addfinalizer(view.deleteLater)
     view.resize(400, 230)
     view.show()
     entries = [{
@@ -106,14 +113,14 @@ def test_native_instance_menu_submenu_emits_selected_instance_command(qtbot):
         QMetaObject.invokeMethod(menu, "close")
 
 
-def test_instance_catalog_keeps_quick_model_and_selection_contract(qtbot):
+def test_instance_catalog_keeps_quick_model_and_selection_contract(qtbot, request):
     from PySide6.QtWidgets import QWidget
     from launcher_app.ui.workspace.instance_catalog import InstanceCatalog, InstanceItem
 
     source = InstanceCatalog()
     assert not isinstance(source, QWidget)
     view = InstanceLibrary(source, None)
-    qtbot.addWidget(view)
+    request.addfinalizer(view.deleteLater)
     for key in ("alpha", "beta"):
         item = InstanceItem(key)
         item.setData(Qt.ItemDataRole.UserRole, {"id": key, "base": "1.21.1"})
@@ -143,13 +150,13 @@ def test_instance_catalog_keeps_quick_model_and_selection_contract(qtbot):
     assert source.currentItem() is None
 
 
-def test_quick_instance_drop_accepts_only_local_directories(qtbot, tmp_path):
+def test_quick_instance_drop_accepts_only_local_directories(qtbot, tmp_path, request):
     from PySide6.QtCore import QUrl
     from launcher_app.ui.workspace.instance_catalog import InstanceCatalog
 
     source = InstanceCatalog()
     view = InstanceLibrary(source, None)
-    qtbot.addWidget(view)
+    request.addfinalizer(view.deleteLater)
     drops = []
     source.folders_dropped.connect(drops.append)
     folder = QUrl.fromLocalFile(str(tmp_path))

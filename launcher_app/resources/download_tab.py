@@ -516,10 +516,10 @@ def __getattr__(name):
     # Legacy QQuickWidget wrapper; production uses DownloadTabController in shared pages.
     if name != "DownloadTab":
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class DownloadTab(QuickSurface):
-        """Standalone QuickSurface wrapper; keeps the legacy widget page API."""
+    class DownloadTab(QuickWindow):
+        """Standalone Qt Quick wrapper; keeps the legacy page API."""
 
         def __init__(self, parent=None, *, auto_load_versions: bool = True):
             super().__init__('InstanceDownload.qml', download_tab_properties(), parent)

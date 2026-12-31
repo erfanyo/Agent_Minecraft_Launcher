@@ -16,11 +16,11 @@ SettingsPage {
         ActionButton {
             id: trigger; colors: page.colors; text: page.labels.configure + " ▾"
             onClicked: menu.opened ? menu.close() : menu.open()
-            Menu {
+            AppMenu {
                 id: menu; y: trigger.height
                 closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
-                MenuItem { text: page.labels.bridge; onTriggered: page.bridge() }
-                MenuItem { text: page.labels.rcon; onTriggered: page.rcon(); ToolTip.visible: hovered; ToolTip.text: page.labels.rconHint }
+                AppMenuItem { text: page.labels.bridge; onTriggered: page.bridge() }
+                AppMenuItem { text: page.labels.rcon; onTriggered: page.rcon(); tipText: page.labels.rconHint }
             }
         }
         ActionButton { colors: page.colors; text: page.labels.refresh; onClicked: page.refresh() }

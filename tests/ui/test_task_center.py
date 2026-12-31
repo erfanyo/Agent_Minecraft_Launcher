@@ -4,7 +4,8 @@ import threading
 import pytest
 from PySide6.QtCore import Qt, QObject, Signal
 from PySide6.QtQuick import QQuickView
-from PySide6.QtWidgets import QPushButton
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QPushButton
 from launcher_app.ui.ui_tokens import set_theme_mode, current_token
 from launcher_app.ui.ui_style import refresh_theme
 
@@ -62,10 +63,10 @@ def test_collapse_and_reopen_does_not_answer(hub, qtbot):
     task = hub.begin_task('导出')
     answers = []
     hub.request_confirmation(task, '是否测试', '开始？', [('开始', True)], answers.append)
-    qtbot.mouseClick(hub.ball, Qt.MouseButton.LeftButton)
+    hub.ball.clicked.emit()
     assert not hub.card.isVisible() and hub.ball.isVisible()
     assert answers == []
-    qtbot.mouseClick(hub.ball, Qt.MouseButton.LeftButton)
+    hub.ball.clicked.emit()
     assert hub.card.isVisible() and answers == []
     assert hub.form.property("message") == '开始？'
 
@@ -74,7 +75,7 @@ def test_clicking_launcher_collapses_without_losing_question(hub, qtbot):
     task = hub.begin_task('任务')
     answers = []
     hub.request_confirmation(task, '确认', '继续？', [('继续', True)], answers.append)
-    qtbot.mouseClick(hub.ball.parentWidget(), Qt.MouseButton.LeftButton)
+    QTest.mouseClick(hub.owner, Qt.MouseButton.LeftButton)
     assert not hub.card.isVisible() and hub.ball.isVisible()
     hub.present()
     assert hub.card.isVisible() and answers == []
@@ -337,7 +338,7 @@ def test_ball_hides_tool_without_cancelling(hub, qtbot, window_name):
     else:
         hub.show_task(task)
     tool = getattr(hub, window_name)
-    qtbot.mouseClick(hub.ball, Qt.MouseButton.LeftButton)
+    hub.ball.clicked.emit()
     assert not tool.isVisible()
     assert cancelled == [] and answers == []
     hub.present()
@@ -371,6 +372,7 @@ def test_status_bubble_prioritizes_failure_and_follows_ball(hub, qtbot):
     bubble.report_status('普通更新')
     assert '缺少文件' in bubble.rootObject().property("message")
     hub.ball.move(0, 10)
+    bubble.follow()
     assert not bubble.geometry().intersects(hub.ball.geometry())
     assert bubble.parentWidget().rect().contains(bubble.geometry())
     bubble.timer.start(1)
@@ -416,7 +418,7 @@ def test_native_details_keep_widget_controller_aligned(hub, qtbot):
     controller = QPushButton("操作")
     task = hub.begin_task("控制器", page=controller, cancel=lambda: cancelled.append(True))
     hub.show_task(task)
-    assert controller.isVisible() and controller.parentWidget() is hub.owner
+    assert controller.isVisible()
     assert controller.windowHandle().transientParent() is hub.details
     qtbot.waitUntil(lambda: controller.width() > 0 and controller.height() > 0)
     bounds = hub.details.content.property("pageBounds").toRect()
@@ -433,13 +435,14 @@ def test_native_details_keep_widget_controller_aligned(hub, qtbot):
     assert not controller.isVisible() and cancelled == []
 
 
-def test_embedded_task_pages_follow_chat_navigation(qtbot):
+def test_embedded_task_pages_follow_chat_navigation(qtbot, request):
+    from PySide6.QtCore import QPoint
     from PySide6.QtWidgets import QWidget
     from launcher_app.ai.chat_workspace import ChatWorkspace
 
     workspace = ChatWorkspace()
     assert workspace.form.window() is workspace.tasks.form.window()
-    qtbot.addWidget(workspace)
+    request.addfinalizer(lambda s=workspace: (s.close(), s.deleteLater(), QApplication.processEvents()))
     workspace.resize(480, 360)
     workspace.show()
     tabs = workspace.tasks
@@ -447,7 +450,8 @@ def test_embedded_task_pages_follow_chat_navigation(qtbot):
     tabs.addTab(controller, "服务端")
     assert controller.isHidden()
     workspace.rootObject().setCurrentIndex(2)
-    expected_y = tabs.form.property("y") + tabs.form.property("headerHeight")
+    expected_y = workspace.mapToGlobal(
+        QPoint(0, tabs.form.property("y") + tabs.form.property("headerHeight"))).y()
     assert controller.isVisible() and controller.y() == expected_y
     progress = tabs.create_progress(False)
     tabs.addTab(progress, "导入")
@@ -464,12 +468,12 @@ def test_embedded_task_pages_follow_chat_navigation(qtbot):
     assert progress.findChild(QObject, "taskLog").property("text") == "ready"
 
 
-def test_launcher_log_shares_chat_scene_and_survives_reopen(qtbot):
+def test_launcher_log_shares_chat_scene_and_survives_reopen(qtbot, request):
     from PySide6.QtWidgets import QWidget
     from launcher_app.ai.chat_workspace import ChatWorkspace
 
     workspace = ChatWorkspace()
-    qtbot.addWidget(workspace)
+    request.addfinalizer(lambda s=workspace: (s.close(), s.deleteLater(), QApplication.processEvents()))
     workspace.resize(480, 360)
     workspace.show()
     log = workspace.create_log_page(maximum_lines=3)

@@ -42,6 +42,8 @@ Button {
             textFormat: Text.PlainText; elide: Text.ElideRight
         }
     }
-    ToolTip.visible: hovered && title.length > 22
-    ToolTip.text: title + (details ? "\n" + details : "")
+    AppToolTip {
+        visible: card.hovered && card.title.length > 22
+        text: card.title + (card.details ? "\n" + card.details : "")
+    }
 }

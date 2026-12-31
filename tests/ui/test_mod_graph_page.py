@@ -21,14 +21,14 @@ def sample_graph():
     return graph
 
 
-def test_graph_lives_in_mod_page_and_return_reuse_preserve_state(qtbot, tmp_path):
+def test_graph_lives_in_mod_page_and_return_reuse_preserve_state(qtbot, tmp_path, request):
     instance = tmp_path / 'versions' / 'demo'
     (instance / 'mods').mkdir(parents=True)
     (instance / 'mods' / 'main.jar').write_bytes(b'mod')
     manager = InstanceManagerDialog({'id': 'demo', 'base': '1.21.1', 'loader': 'fabric'}, str(tmp_path))
-    qtbot.addWidget(manager)
+    request.addfinalizer(manager.deleteLater)
     resources = manager._build_mods_tab()
-    qtbot.addWidget(resources)
+    request.addfinalizer(resources.deleteLater)
     resources.resize(900, 600)
     resources.show()
 

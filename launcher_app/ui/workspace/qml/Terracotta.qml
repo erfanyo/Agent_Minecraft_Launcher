@@ -63,9 +63,9 @@ Rectangle {
         Layout.fillWidth: true
         palette.button: page.colors.btn_bg
         palette.buttonText: page.colors.text
-        palette.window: page.colors.bg1
+        palette.window: page.colors.content_panel
         palette.text: page.colors.text
-        palette.highlight: page.colors.accent_bg
+        palette.highlight: page.colors.accent
     }
     component Actions: Flow {
         Layout.fillWidth: true

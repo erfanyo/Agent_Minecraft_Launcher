@@ -104,8 +104,7 @@ Rectangle {
             CopyButton {
                 caption: page.labels.share
                 value: page.roomName && page.roomSecret ? "房间名：" + page.roomName + "\n密钥：" + page.roomSecret : ""
-                ToolTip.visible: hovered
-                ToolTip.text: page.labels.shareHint
+                tipText: page.labels.shareHint
             }
             BodyText { text: page.ipStatus }
             RowLayout {

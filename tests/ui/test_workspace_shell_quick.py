@@ -21,7 +21,7 @@ from launcher_app.ui.online_center import OnlineCenterScene
 from settings.center import SettingsCenter, SettingsCenterScene
 from launcher_app.ui.version_home import AccountSurfaceController
 from launcher_app.ui.version_home_qml import VersionHomeScene
-from launcher_app.ui.workspace.quick_surface import QuickSurface
+from PySide6.QtQuickWidgets import QQuickWidget
 from launcher_app.ui.workspace.workspace_shell import WorkspaceShell
 
 pytestmark = pytest.mark.ui
@@ -58,7 +58,7 @@ def test_workspace_shell_hosts_version_home_as_scene_item(qtbot, qapp):
     assert page.window() is root.window()
     assert scene.tabs.currentIndex() == 0
     assert scene.import_btn.text() == t("VERSION_HOME_IMPORT_MODPACK")
-    assert shell.findChildren(QuickSurface) == []
+    assert shell.findChildren(QQuickWidget) == []
     assert shell.page("versionHome") is page
 
 
@@ -86,7 +86,7 @@ def test_workspace_shell_hosts_settings_center_as_scene_item(qtbot, qapp):
     assert scene.shell.current_index() == 0
     assert scene.game_page.rootObject().window() is root.window()
     assert scene.surface is shell
-    assert shell.findChildren(QuickSurface) == []
+    assert shell.findChildren(QQuickWidget) == []
 
 
 def test_workspace_shell_hosts_online_center_as_scene_item(qtbot, qapp):
@@ -107,7 +107,7 @@ def test_workspace_shell_hosts_online_center_as_scene_item(qtbot, qapp):
     assert page.window() is root.window()
     assert scene.shell.current_index() >= 0
     assert scene.surface is shell
-    assert shell.findChildren(QuickSurface) == []
+    assert shell.findChildren(QQuickWidget) == []
 
 
 def test_workspace_shell_hosts_server_details_as_scene_item(qtbot, qapp):
@@ -128,7 +128,7 @@ def test_workspace_shell_hosts_server_details_as_scene_item(qtbot, qapp):
     assert page.window() is root.window()
     assert scene.surface is shell
     assert scene._placeholder.rootObject().window() is root.window()
-    assert shell.findChildren(QuickSurface) == []
+    assert shell.findChildren(QQuickWidget) == []
 
 
 def test_workspace_shell_hosts_instance_details_as_scene_item(qtbot, qapp):
@@ -149,7 +149,7 @@ def test_workspace_shell_hosts_instance_details_as_scene_item(qtbot, qapp):
     assert page.window() is root.window()
     assert scene.surface is shell
     assert scene._placeholder.rootObject().window() is root.window()
-    assert shell.findChildren(QuickSurface) == []
+    assert shell.findChildren(QQuickWidget) == []
 
 
 def test_workspace_shell_hosts_resource_center_as_scene_item(qtbot, qapp):
@@ -415,3 +415,31 @@ def test_workspace_shell_is_qquickview_and_routes_inline_notice(qtbot, qapp):
     root = shell.rootObject()
     assert root.property("noticeVisible") is True
     assert root.property("noticeText") == "inline notice smoke"
+
+
+def test_theme_refresh_updates_main_and_side_pages(qtbot, qapp):
+    """自定义配色后主标签页与侧栏页(AI 聊天)的 colors 都必须跟随刷新。"""
+    from PySide6.QtGui import QColor
+    from launcher_app.ui.ui_style import refresh_theme
+    from launcher_app.ui.ui_tokens import get_custom_colors, set_custom_colors
+
+    shell = WorkspaceShell()
+    track_window(qtbot, shell)
+    shell.resize(900, 600)
+    page = shell.create_page("DetailsEmpty.qml", {}, name="home")
+    side = shell.create_side_page("DetailsEmpty.qml", {}, name="side")
+    shell.show()
+    QTest.qWait(150)
+    previous = get_custom_colors()
+    try:
+        set_custom_colors({"accent": "#ff0000"})
+        refresh_theme()
+        qapp.processEvents()
+        expected = QColor("#ff0000").name(QColor.NameFormat.HexArgb).lower()
+        assert shell.rootObject().property("colors")["accent"].lower() == expected
+        assert page.property("colors")["accent"].lower() == expected
+        assert side.property("colors")["accent"].lower() == expected
+    finally:
+        set_custom_colors(previous)
+        refresh_theme()
+        qapp.processEvents()

@@ -11,7 +11,7 @@ import uuid
 
 from PySide6.QtCore import QObject, Signal, QEvent, QEventLoop
 from launcher_app.ui.dialog_buttons import StandardButton
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QGuiApplication, QWindow
 
 
 @dataclass
@@ -83,8 +83,9 @@ class TaskCenter(QObject):
         # Clicking back into the launcher collapses the card to its waiting
         # ball instead of leaving an inaccessible tool window behind it.
         if (event.type() == QEvent.Type.MouseButtonPress and self.card.isVisible()
-                and getattr(obj, "isWidgetType", lambda: False)()
-                and obj is not self.ball and obj.window() is not self.card):
+                and (getattr(obj, "isWidgetType", lambda: False)() or isinstance(obj, QWindow))
+                and obj is not self.ball
+                and (obj.window() if hasattr(obj, "window") else obj) is not self.card):
             self.card.collapse(self.ball)
         return super().eventFilter(obj, event)
 

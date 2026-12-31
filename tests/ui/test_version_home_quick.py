@@ -6,16 +6,16 @@ from PySide6.QtWidgets import QWidget
 from launcher_app.core.i18n import t
 from launcher_app.servers.server_center import server_workspace_labels
 from launcher_app.ui.workspace.instance_catalog import InstanceItem
-from launcher_app.ui.workspace.quick_surface import QuickSurface
+from launcher_app.ui.workspace.quick_window import QuickWindow
 from launcher_app.ui.version_home import AccountSurfaceController
 from launcher_app.ui.version_home_qml import VersionHomeQml, VersionHomeScene
 
 pytestmark = pytest.mark.ui
 
 
-def test_version_home_shared_sections_and_instances(qtbot, qapp):
+def test_version_home_shared_sections_and_instances(qtbot, qapp, request):
     home = VersionHomeQml()
-    qtbot.addWidget(home)
+    request.addfinalizer(home.deleteLater)
     home.resize(1000, 700)
     home.show()
     QTest.qWait(300)
@@ -51,16 +51,16 @@ def test_version_home_shared_sections_and_instances(qtbot, qapp):
     assert home.import_btn.text() == t("VERSION_HOME_IMPORT_MODPACK")
 
 
-def test_version_home_scene_controller_binds_external_root(qtbot, qapp):
+def test_version_home_scene_controller_binds_external_root(qtbot, qapp, request):
     host = QWidget()
     qtbot.addWidget(host)
-    view = QuickSurface("VersionHome.qml", {
+    view = QuickWindow("VersionHome.qml", {
         "accountLabels": AccountSurfaceController.account_labels(),
         "storageLabels": {"caption": t("存储路径:"), "remove": t('移除路径…')},
         "serverLabels": server_workspace_labels(),
         "emptyText": t("VERSION_HOME_NO_INSTANCE_SELECTED"),
     })
-    qtbot.addWidget(view)
+    request.addfinalizer(lambda: (view.close(), view.deleteLater()))
     view.show()
     scene = VersionHomeScene(host, view.rootObject(), view)
     QTest.qWait(200)
@@ -73,11 +73,11 @@ def test_version_home_scene_controller_binds_external_root(qtbot, qapp):
     assert root.findChild(QObject, "server_workspace").property("visible")
 
 
-def test_home_storage_remove_uses_inline_confirmation(qtbot, qapp):
+def test_home_storage_remove_uses_inline_confirmation(qtbot, qapp, request):
     from unittest.mock import patch
 
     home = VersionHomeQml()
-    qtbot.addWidget(home)
+    request.addfinalizer(home.deleteLater)
     home.show()
     QTest.qWait(250)
     root = home.surface.rootObject()
@@ -112,9 +112,9 @@ def test_home_storage_remove_uses_inline_confirmation(qtbot, qapp):
         switch.assert_called_once_with("E:/games/other")
 
 
-def test_home_launch_confirm_row_emits_confirmed(qtbot, qapp):
+def test_home_launch_confirm_row_emits_confirmed(qtbot, qapp, request):
     home = VersionHomeQml()
-    qtbot.addWidget(home)
+    request.addfinalizer(home.deleteLater)
     home.show()
     QTest.qWait(180)
     root = home.surface.rootObject()
@@ -170,9 +170,9 @@ def test_launch_with_running_instance_asks_inline():
     assert "demo" in props["launchConfirmPrompt"]
 
 
-def test_home_instance_confirm_row_emits_confirmed(qtbot, qapp):
+def test_home_instance_confirm_row_emits_confirmed(qtbot, qapp, request):
     home = VersionHomeQml()
-    qtbot.addWidget(home)
+    request.addfinalizer(home.deleteLater)
     home.show()
     QTest.qWait(180)
     root = home.surface.rootObject()
@@ -200,9 +200,9 @@ def test_home_instance_confirm_row_emits_confirmed(qtbot, qapp):
     assert seen == [True]
 
 
-def test_home_server_confirm_row_emits_confirmed(qtbot, qapp):
+def test_home_server_confirm_row_emits_confirmed(qtbot, qapp, request):
     home = VersionHomeQml()
-    qtbot.addWidget(home)
+    request.addfinalizer(home.deleteLater)
     home.show()
     QTest.qWait(180)
     root = home.surface.rootObject()
@@ -230,9 +230,9 @@ def test_home_server_confirm_row_emits_confirmed(qtbot, qapp):
     assert seen == [True]
 
 
-def test_home_setup_confirm_row_emits_confirmed(qtbot, qapp):
+def test_home_setup_confirm_row_emits_confirmed(qtbot, qapp, request):
     home = VersionHomeQml()
-    qtbot.addWidget(home)
+    request.addfinalizer(home.deleteLater)
     home.show()
     QTest.qWait(180)
     root = home.surface.rootObject()
@@ -260,9 +260,9 @@ def test_home_setup_confirm_row_emits_confirmed(qtbot, qapp):
     assert seen == [True]
 
 
-def test_home_instance_rename_inline_input(qtbot, qapp):
+def test_home_instance_rename_inline_input(qtbot, qapp, request):
     home = VersionHomeQml()
-    qtbot.addWidget(home)
+    request.addfinalizer(home.deleteLater)
     home.show()
     QTest.qWait(180)
     root = home.surface.rootObject()
@@ -288,9 +288,9 @@ def test_home_instance_rename_inline_input(qtbot, qapp):
     assert seen == ["Old"]
 
 
-def test_home_cloud_link_inline_input(qtbot, qapp):
+def test_home_cloud_link_inline_input(qtbot, qapp, request):
     home = VersionHomeQml()
-    qtbot.addWidget(home)
+    request.addfinalizer(home.deleteLater)
     home.show()
     QTest.qWait(180)
     root = home.surface.rootObject()
@@ -316,9 +316,9 @@ def test_home_cloud_link_inline_input(qtbot, qapp):
     assert seen == ["https://pan.example/s/1"]
 
 
-def test_home_pack_import_inline_prompts(qtbot, qapp):
+def test_home_pack_import_inline_prompts(qtbot, qapp, request):
     home = VersionHomeQml()
-    qtbot.addWidget(home)
+    request.addfinalizer(home.deleteLater)
     home.show()
     QTest.qWait(180)
     root = home.surface.rootObject()
@@ -360,9 +360,9 @@ def test_home_pack_import_inline_prompts(qtbot, qapp):
     assert seen_choice == ["fabric", ""]
 
 
-def test_home_server_prompt_inline_inputs(qtbot, qapp):
+def test_home_server_prompt_inline_inputs(qtbot, qapp, request):
     home = VersionHomeQml()
-    qtbot.addWidget(home)
+    request.addfinalizer(home.deleteLater)
     home.show()
     QTest.qWait(180)
     root = home.surface.rootObject()
@@ -403,9 +403,9 @@ def test_home_server_prompt_inline_inputs(qtbot, qapp):
     assert seen_choice == ["fabric", ""]
 
 
-def test_home_import_review_inline_confirm(qtbot, qapp):
+def test_home_import_review_inline_confirm(qtbot, qapp, request):
     home = VersionHomeQml()
-    qtbot.addWidget(home)
+    request.addfinalizer(home.deleteLater)
     home.show()
     QTest.qWait(180)
     root = home.surface.rootObject()
@@ -428,9 +428,9 @@ def test_home_import_review_inline_confirm(qtbot, qapp):
     assert seen == [True]
 
 
-def test_home_smart_source_choice_inline(qtbot, qapp):
+def test_home_smart_source_choice_inline(qtbot, qapp, request):
     home = VersionHomeQml()
-    qtbot.addWidget(home)
+    request.addfinalizer(home.deleteLater)
     home.show()
     QTest.qWait(180)
     root = home.surface.rootObject()
@@ -458,9 +458,9 @@ def test_home_smart_source_choice_inline(qtbot, qapp):
     assert seen == ["folder", ""]
 
 
-def test_home_system_confirm_inline(qtbot, qapp):
+def test_home_system_confirm_inline(qtbot, qapp, request):
     home = VersionHomeQml()
-    qtbot.addWidget(home)
+    request.addfinalizer(home.deleteLater)
     home.show()
     QTest.qWait(180)
     root = home.surface.rootObject()
@@ -502,9 +502,9 @@ def test_home_system_confirm_inline(qtbot, qapp):
     assert not root.findChild(QObject, "systemConfirmCancel").property("visible")
 
 
-def test_home_system_choice_inline(qtbot, qapp):
+def test_home_system_choice_inline(qtbot, qapp, request):
     home = VersionHomeQml()
-    qtbot.addWidget(home)
+    request.addfinalizer(home.deleteLater)
     home.show()
     QTest.qWait(180)
     root = home.surface.rootObject()
@@ -592,9 +592,9 @@ def test_scene_account_microsoft_login_uses_qobject_host_bridge(monkeypatch):
     QTest.qWait(30)
 
 
-def test_account_inline_editor_overlays_instance_card_without_resizing(qtbot, qapp):
+def test_account_inline_editor_overlays_instance_card_without_resizing(qtbot, qapp, request):
     home = VersionHomeQml()
-    qtbot.addWidget(home)
+    request.addfinalizer(home.deleteLater)
     home.resize(1000, 700)
     home.show()
     QTest.qWait(220)
@@ -615,11 +615,11 @@ def test_account_inline_editor_overlays_instance_card_without_resizing(qtbot, qa
     assert card.property("z") > selection.property("z")
 
 
-def test_account_menu_button_opens_and_closes_by_touch(qtbot, qapp):
+def test_account_menu_button_opens_and_closes_by_touch(qtbot, qapp, request):
     from PySide6.QtCore import QPointF
 
     home = VersionHomeQml()
-    qtbot.addWidget(home)
+    request.addfinalizer(home.deleteLater)
     home.resize(1000, 700)
     home.show()
     QTest.qWait(220)

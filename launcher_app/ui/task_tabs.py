@@ -1,5 +1,5 @@
 """One Quick scene for task tabs and progress pages, with support for supplied widget pages."""
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, Qt, Signal, QPoint, QRect
 
 from launcher_app.core.i18n import t
 
@@ -137,8 +137,14 @@ class EmbeddedTaskTabs(QObject, TaskPages):
         workspace.rootObject().pageBoundsChanged.connect(self.place_widget)
 
     def _add_widget(self, page):
-        page.setParent(self.widget_host or self.workspace, Qt.WindowType.Widget)
-        # Geometry follows the QML task area.
+        host = self.widget_host or self.workspace
+        flags = Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
+        if getattr(host, "isWidgetType", lambda: False)():
+            page.setParent(host, flags)
+        else:
+            page.setParent(None, flags)
+        page.winId()
+        page.windowHandle().setTransientParent(host)
 
     def _remove_widget(self, page):
         pass  # Closed pages remain owned by the workspace for reopening.
@@ -153,16 +159,21 @@ class EmbeddedTaskTabs(QObject, TaskPages):
         if getattr(self.current, "isWidgetType", lambda: False)():
             bounds = self.workspace.rootObject().property("pageBounds").toRect()
             bounds.setTop(bounds.top() + self.form.property("headerHeight"))
-            self.current.setGeometry(bounds)
+            host = self.widget_host or self.workspace
+            if getattr(host, "isWidgetType", lambda: False)():
+                self.current.setGeometry(bounds)
+            else:
+                top_left = self.workspace.mapToGlobal(QPoint(bounds.x(), bounds.y()))
+                self.current.setGeometry(QRect(top_left, bounds.size()))
             self.current.setVisible(self.workspace.rootObject().property("showTasks"))
 
 
 def __getattr__(name):
     if name != 'TaskTabs':
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class TaskTabs(QuickSurface, TaskPages):
+    class TaskTabs(QuickWindow, TaskPages):
         tabCloseRequested = Signal(int)
 
         def __init__(self, parent=None, *, closable=True):
@@ -170,10 +181,16 @@ def __getattr__(name):
             self._bind_pages(self.rootObject(), self)
 
         def _add_widget(self, page):
-            page.setParent(self.host, Qt.WindowType.Widget)
+            flags = Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
+            if getattr(self.host, "isWidgetType", lambda: False)():
+                page.setParent(self.host, flags)
+            else:
+                page.setParent(None, flags)
+            page.winId()
+            page.windowHandle().setTransientParent(self.host)
 
         def _remove_widget(self, page):
-            pass
+            page.hide()
 
         def _show_page(self, page):
             page.setVisible(True)

@@ -96,8 +96,10 @@ Rectangle {
                 text: modelData.text
                 height: 32
                 width: Math.min(125, implicitWidth)
-                ToolTip.text: modelData.hint
-                ToolTip.visible: hovered
+                AppToolTip {
+                    visible: parent.hovered && (parent.modelData.hint || "").length > 0
+                    text: parent.modelData ? (parent.modelData.hint || "") : ""
+                }
                 onClicked: bar.statusRequested(index)
             }
         }

@@ -987,10 +987,10 @@ def __getattr__(name):
     # Legacy QQuickWidget account wrapper; production pages use the shared QML scene.
     if name not in ("AccountSurface", "LoginCard"):
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class AccountSurface(AccountSurfaceController, QuickSurface):
-        """Keep the standalone QuickSurface account wrapper; shared pages use the mixin."""
+    class AccountSurface(AccountSurfaceController, QuickWindow):
+        """Keep the standalone Qt Quick account wrapper; shared pages use the mixin."""
 
         changed = Signal()
         open_settings_requested = Signal()

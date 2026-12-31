@@ -6,7 +6,7 @@ from PySide6.QtCore import QObject
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QStackedWidget
 
-from launcher_app.ui.workspace.quick_surface import QuickSurface
+from launcher_app.ui.workspace.quick_window import QuickWindow
 from launcher_app.servers.server_details import ServerDetailsView
 
 
@@ -44,13 +44,13 @@ def as_list(value):
 def test_server_details_is_one_shared_quick_scene(qtbot, qapp, tmp_path, request):
     record = make_record(tmp_path)
     view = ServerDetailsView()
-    qtbot.addWidget(view)
+    request.addfinalizer(view.deleteLater)
     view.resize(940, 660)
     view.show()
     QTest.qWait(180)
     root = view.surface.rootObject()
     assert root is not None and root.property("objectName") == "serverDetails"
-    assert isinstance(view, QuickSurface)
+    assert isinstance(view, QuickWindow)
     assert view.findChildren(QStackedWidget) == []
     # Placeholder fills the shared scene until a server is selected.
     assert view.shell is None
@@ -150,7 +150,7 @@ def test_server_details_is_one_shared_quick_scene(qtbot, qapp, tmp_path, request
 def test_server_details_narrow_layout(qtbot, qapp, tmp_path, request):
     record = make_record(tmp_path)
     view = ServerDetailsView()
-    qtbot.addWidget(view)
+    request.addfinalizer(view.deleteLater)
     view.resize(700, 560)
     view.show()
     view.set_server(record)

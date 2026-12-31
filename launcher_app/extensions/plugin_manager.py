@@ -157,10 +157,13 @@ class PluginAPI:
         return QmlPage(source, setup)
 
     def _page_builder(self, page):
-        from launcher_app.extensions.qml_page import QmlPage, QmlPageBuilder
+        from launcher_app.extensions.qml_page import (QmlPage, QmlPageBuilder,
+                                                      LegacyWidgetPage, LegacyWidgetPageBuilder)
         if isinstance(page, QmlPage):
             return QmlPageBuilder(page)
         if getattr(self, '_external_pages', False):
+            if callable(page):
+                return LegacyWidgetPageBuilder(LegacyWidgetPage(page))
             raise ValueError("插件页面须用 api.qml_page(source, setup) 注册")
         return page
 

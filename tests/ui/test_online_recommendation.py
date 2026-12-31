@@ -4,10 +4,10 @@ from unittest.mock import Mock
 from launcher_app.ui import online_center as online
 
 
-def test_recommendation_routes(qtbot, monkeypatch):
+def test_recommendation_routes(qtbot, monkeypatch, request):
     monkeypatch.setattr(online, "_lan_tools", lambda: None)
     center = online.OnlineCenter()
-    qtbot.addWidget(center)
+    request.addfinalizer(center.deleteLater)
     assert center.shell.switch_by_label(online.t("RECOMMEND"))
     wizard = center.recommend_wizard
     assert wizard is not None
@@ -34,7 +34,7 @@ def test_recommendation_routes(qtbot, monkeypatch):
     assert center.shell.stack.currentWidget() is not wizard
 
 
-def test_easytier_result_clears_old_room(qtbot, monkeypatch):
+def test_easytier_result_clears_old_room(qtbot, monkeypatch, request):
     backend = Mock()
     backend.easytier_status.return_value = {"installed": True}
     backend.setup_easytier.side_effect = [
@@ -43,7 +43,7 @@ def test_easytier_result_clears_old_room(qtbot, monkeypatch):
     ]
     monkeypatch.setattr(online, "_lan_tools", lambda: backend)
     wizard = online.RecommendWizard(None)
-    qtbot.addWidget(wizard)
+    request.addfinalizer(wizard.deleteLater)
     page = wizard.rootObject()
     for answer in (False, True, False, False):
         page.answerRequested.emit(answer)
@@ -55,11 +55,11 @@ def test_easytier_result_clears_old_room(qtbot, monkeypatch):
     assert not page.property("roomKey")
     assert not page.property("virtualIp")
 
-def test_catalogue_links_and_recommended_tutorial(qtbot, monkeypatch):
+def test_catalogue_links_and_recommended_tutorial(qtbot, monkeypatch, request):
     opened = []
     monkeypatch.setattr(online, "_open_url", opened.append)
     center = online.OnlineCenter()
-    qtbot.addWidget(center)
+    request.addfinalizer(center.deleteLater)
     for title, schemes in online.SCHEMES:
         assert center.shell.switch_by_label(title.split("(")[0].strip())
         page = center.shell.stack.currentWidget().rootObject()

@@ -110,6 +110,13 @@ def refresh_theme() -> None:
         recolor_icons()
     except Exception:
         pass
+    # QML 场景同样换色:根 colors 是初始化时的快照,必须主动推新,
+    # 否则自定义配色后 QML 图标色/选中打底色停留在旧配色(懒导入防循环)。
+    try:
+        from launcher_app.ui.workspace.quick_theme import refresh_surfaces
+        refresh_surfaces()
+    except Exception:
+        pass
 
 
 def set_style(widget, style_fn, *args) -> None:

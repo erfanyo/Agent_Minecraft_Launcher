@@ -79,10 +79,10 @@ class SecuritySettingsController(QObject):
 def __getattr__(name):
     if name != 'SecuritySettingsForm':
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class SecuritySettingsForm(QuickSurface):
-        """Standalone QuickSurface wrapper kept for tests/legacy callers."""
+    class SecuritySettingsForm(QuickWindow):
+        """Standalone Qt Quick wrapper kept for tests/legacy callers."""
 
         changed = Signal()
 

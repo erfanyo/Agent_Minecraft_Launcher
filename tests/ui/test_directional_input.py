@@ -2,7 +2,6 @@ from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QListWidget, QPushButton, QVBoxLayout, QWidget
 from launcher_app.ui.keyboard_nav import install_global_nav
-from launcher_app.ui.workspace.quick_surface import QuickSurface
 
 
 def test_quickview_arrow_keys_move_between_qml_targets(qtbot):

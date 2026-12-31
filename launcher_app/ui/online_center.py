@@ -446,8 +446,8 @@ def build_tutorials_tab(create_page=None, configure_callback=None):
                       footer=_TUTORIAL_NOTE.strip(),
                       heading=t('—— 教程与资料 ——\n非 CLI 方案(需正版 / 官方)为重点;各方案要点见下。'))
     if create_page is None:
-        from launcher_app.ui.workspace.quick_surface import QuickSurface
-        page = QuickSurface("OnlineCatalogue.qml", {"entries": entries, **properties})
+        from launcher_app.ui.workspace.quick_window import QuickWindow
+        page = QuickWindow("OnlineCatalogue.qml", {"entries": entries, **properties})
         return _bind_catalogue(page, entries, configure_callback)
     return _bind_catalogue(create_page("OnlineCatalogue.qml", {"entries": entries, **properties}),
                            entries, configure_callback)
@@ -663,9 +663,9 @@ def __getattr__(name):
     # Legacy QQuickWidget online wrappers; production uses OnlineCenterScene.
     if name not in ("RecommendWizard", "OnlineCenter"):
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class RecommendWizard(QuickSurface):
+    class RecommendWizard(QuickWindow):
         """独立包装;共享场景使用 RecommendController。"""
 
         def __init__(self, on_view_tutorial, parent=None):
@@ -690,7 +690,7 @@ def __getattr__(name):
     # B) 「教程与资料」tab
     # --------------------------------------------------------------------------
 
-    class OnlineCenter(OnlineCenterController, QuickSurface):
+    class OnlineCenter(OnlineCenterController, QuickWindow):
         """联机方案中心(左菜单 + 右侧方案页);页面共用单一 Quick 场景。"""
 
         connectionChanged = Signal()

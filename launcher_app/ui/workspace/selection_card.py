@@ -34,9 +34,9 @@ def __getattr__(name):
     # Legacy QQuickWidget selection card; the shared QML scene owns this UI now.
     if name != "InstanceSettingsCard":
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from .quick_surface import QuickSurface
+    from .quick_window import QuickWindow
 
-    class InstanceSettingsCard(InstanceSettingsCardController, QuickSurface):
+    class InstanceSettingsCard(InstanceSettingsCardController, QuickWindow):
         clicked = Signal()
 
         def __init__(self, parent=None):

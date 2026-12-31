@@ -238,10 +238,10 @@ class InstanceResourcesController(QObject):
 def __getattr__(name):
     if name != 'InstanceResources':
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class InstanceResources(QuickSurface):
-        """Standalone QuickSurface wrapper; keeps the legacy widget page API."""
+    class InstanceResources(QuickWindow):
+        """Standalone Qt Quick wrapper; keeps the legacy page API."""
 
         def __init__(self, owner, kind):
             super().__init__("InstanceResources.qml", instance_resources_properties(kind))

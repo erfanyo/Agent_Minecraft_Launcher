@@ -28,7 +28,7 @@ SettingsPage {
             width: ListView.view.width; alignStart: true; colors: page.colors; text: modelData.label
             selected: page.selected.includes(modelData.path)
             onClicked: page.selected = selected ? page.selected.filter(v=>v!==modelData.path) : page.selected.concat([modelData.path])
-            ToolTip.visible: hovered; ToolTip.text: modelData.tip
+            tipText: modelData.tip
         }
         Label { anchors.centerIn: parent; visible: !page.entries.length; text: page.labels.empty; wrapMode: Text.Wrap }
         DropArea { anchors.fill: parent; enabled: !page.readOnly; onDropped: drop => { if(drop.hasUrls) page.receive(drop.urls.map(u=>u.toString())) } }

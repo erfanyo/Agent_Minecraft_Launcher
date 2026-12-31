@@ -36,8 +36,16 @@ class GuideDriver(QObject):
         host = target.window()
 
         def mapped(widget, rect=None):
-            rect = rect or widget.rect()
+            if rect is None:
+                if hasattr(widget, "rect"):
+                    rect = widget.rect()
+                else:
+                    rect = QRect(0, 0, getattr(widget, "width", lambda: 0)(),
+                                 getattr(widget, "height", lambda: 0)())
             return QRect(widget.mapTo(host, rect.topLeft()), rect.size())
+
+        def _mappable(w):
+            return w is not None and (getattr(w, "isWidgetType", lambda: False)() or hasattr(w, "mapToGlobal"))
 
         tabs = getattr(self.main, "main_tabs", None)
         tab_name = step.get("focus_main_tab")
@@ -57,14 +65,14 @@ class GuideDriver(QObject):
                 menu_widget = nav if getattr(nav, "isWidgetType", lambda: False)() else None
                 if menu_widget is None:
                     menu_widget = getattr(getattr(self.main, "resource_center", None), "surface", None)
-                if getattr(menu_widget, "isWidgetType", lambda: False)():
+                if _mappable(menu_widget):
                     return mapped(menu_widget, rect)
         item_name = step.get('focus_tree_item') or step.get('focus_download_item')
         if item_name and hasattr(target, "guide_rect"):
             widget = target if getattr(target, "isWidgetType", lambda: False)() else getattr(target, "guide_widget", None)
-            if not getattr(widget, "isWidgetType", lambda: False)():
+            if not _mappable(widget):
                 widget = getattr(getattr(self.main, "resource_center", None), "surface", None)
-            if getattr(widget, "isWidgetType", lambda: False)():
+            if _mappable(widget):
                 return mapped(widget, target.guide_rect(item_name))
         if item_name and callable(getattr(target, "topLevelItemCount", None)):
             for index in range(target.topLevelItemCount()):
@@ -172,9 +180,9 @@ class GuideDriver(QObject):
 def __getattr__(name):
     if name != 'GuideOverlay':
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class GuideOverlay(QuickSurface):
+    class GuideOverlay(QuickWindow):
         def __init__(self, host_window, parent=None):
             super().__init__("GuideSpotlight.qml", dict(labels=dict(skip=t("跳过"), prev=t("上一步"),
                              next=t("下一步"), finish=t("完成"))), host_window)

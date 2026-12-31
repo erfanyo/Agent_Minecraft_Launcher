@@ -191,7 +191,6 @@ class ModDependencyGraphDialog(QObject):
     """Quick graph controller embedded in Mod resources or a standalone window."""
     def __init__(self, inst_id, graph, parent=None, resources=None):
         super().__init__()
-        from launcher_app.ui.workspace.quick_surface import QuickSurface
         self._owner_context = parent
         self._resources = resources
         self._standalone = resources is None
@@ -213,7 +212,8 @@ class ModDependencyGraphDialog(QObject):
         self.edges = [e for e in graph.edges if e.source in sizes and e.target in sizes and e.source != e.target]
         properties = {"graphWidth":width,"graphHeight":height}
         if self._standalone:
-            self._surface = QuickSurface("ModGraph.qml", properties, None)
+            from launcher_app.ui.workspace.quick_window import QuickWindow
+            self._surface = QuickWindow("ModGraph.qml", properties)
             self._surface.setWindowFlag(Qt.WindowType.Window, True)
             self._surface.setWindowTitle("Mod 依赖分析 — " + inst_id)
             self._surface.resize(1180, 760)

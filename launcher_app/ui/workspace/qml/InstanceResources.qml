@@ -109,7 +109,10 @@ Rectangle {
                             required property string modelData
                             text: ({"enable":"▶","disable":"⊖","update":"↑","delete":"×"})[modelData]
                             palette.buttonText: page.colors.text; Accessible.name: page.labels[modelData]
-                            ToolTip.visible: hovered; ToolTip.text: page.labels[modelData]
+                            AppToolTip {
+                                visible: parent.hovered
+                                text: page.labels[parent.modelData]
+                            }
                             implicitWidth: 34
                             implicitHeight: 34
                             hoverEnabled: true
@@ -152,8 +155,10 @@ Rectangle {
                     }
                 }
                 HoverHandler { id: hover }
-                ToolTip.visible: hover.hovered && hover.point.position.x < width - 126
-                ToolTip.text: modelData.tip || modelData.file
+                AppToolTip {
+                    visible: hover.hovered && hover.point.position.x < card.width - 126
+                    text: card.modelData.tip || card.modelData.file
+                }
             }
             Keys.onPressed: event => {
                 if (event.key === Qt.Key_Up || event.key === Qt.Key_Down)
@@ -170,10 +175,10 @@ Rectangle {
                     required property string modelData
                     colors: page.colors; text: page.labels[modelData]
                     onClicked: if (modelData === "batch") { if (batch.opened) batch.close(); else batch.open() } else if (modelData === "download") { page.searching = !page.searching; if (page.searching) query.forceActiveFocus() } else page.action(modelData,[])
-                    Menu {
+                    AppMenu {
                         id: batch
                         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
-                        Repeater { model: ["enable","disable","delete"]; MenuItem { required property string modelData; text: page.labels[modelData]; onTriggered: page.action(modelData,page.selected) } }
+                        Repeater { model: ["enable","disable","delete"]; AppMenuItem { required property string modelData; text: page.labels[modelData]; onTriggered: page.action(modelData,page.selected) } }
                     }
                 }
             }

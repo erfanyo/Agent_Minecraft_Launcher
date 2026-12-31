@@ -245,20 +245,16 @@ class ContextPins(QObject):
         return PinMarker(parent)
 
     def highlight_target(self, widget, pos):
-        # A separate top-level highlight can obscure widgetAt() on Windows,
-        # alternating between the tab and the overlay on successive mouse moves.
-        # Keep it inside the target window and avoid repeated show/geometry changes.
+        # The band is a top-level QQuickView overlay; position it in global
+        # (screen) coordinates. _target_rect already returns that global rect.
         window = widget.window()
         from shiboken6 import isValid
         if not isValid(self.band):
             self.band = PinHighlight(window)
             self.destroyed.connect(self.band.deleteLater)
-        if self.band.parentWidget() is not window:
-            self.band.setParent(window)
         rect = self._target_rect(widget, pos)
-        local = QRect(window.mapFromGlobal(rect.topLeft()), rect.size())
-        if self.band.geometry() != local:
-            self.band.setGeometry(local)
+        if not rect.isEmpty() and self.band.geometry() != rect:
+            self.band.setGeometry(rect)
         if not self.band.isVisible():
             self.band.show()
             self.band.raise_()
@@ -664,18 +660,26 @@ class SceneContextPins(ContextPins):
 def __getattr__(name):
     if name not in ("PinHighlight", "PinMarker", "DragPin"):
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class PinHighlight(QuickSurface):
-        """Non-interactive QML outline inside the target's native window."""
+    class PinHighlight(QuickWindow):
+        """Non-interactive QML outline floating above the target window.
+
+        A top-level QQuickView overlay; WindowTransparentForInput keeps it from
+        intercepting mouse input (and so from covering the target in widgetAt)
+        on Windows.
+        """
 
         def __init__(self, parent):
             super().__init__("AiPinHighlight.qml", {}, parent)
+            self.setWindowFlags(Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint
+                                | Qt.WindowType.WindowDoesNotAcceptFocus
+                                | Qt.WindowType.WindowTransparentForInput)
             self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
             self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
-    class PinMarker(QuickSurface):
+    class PinMarker(QuickWindow):
         """Small QML pin marker with the old button's click contract."""
 
         def __init__(self, parent):
@@ -687,7 +691,7 @@ def __getattr__(name):
         def click(self):
             self.rootObject().clicked.emit()
 
-    class DragPin(QuickSurface):
+    class DragPin(QuickWindow):
         """Input-transparent QML pin; animate targets, not every mouse event."""
         def __init__(self, parent):
             super().__init__("AiDragPin.qml", {}, parent)
@@ -698,7 +702,7 @@ def __getattr__(name):
             self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
             self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
             self.setFixedSize(32, 36)
-            self.animation = QPropertyAnimation(self, b"pos", self)
+            self.animation = QPropertyAnimation(self, b"position", self)
             self.animation.setDuration(150)
             self.animation.setEasingCurve(QEasingCurve.Type.OutCubic)
             from launcher_app.ui.ui_anim import track_animation
@@ -719,6 +723,9 @@ def __getattr__(name):
         def _snap(self):
             if self.pending_rect is not None and self.isVisible():
                 self.follow(self.still_position, self.pending_rect)
+
+        def pos(self):
+            return self.position()
 
         def track(self, pos, rect=None):
             """Release on a quick gesture, not accumulated slow movement (logical px/s)."""

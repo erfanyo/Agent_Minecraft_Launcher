@@ -8,9 +8,9 @@ from .panel_wallpaper import WallpaperLayer
 def __getattr__(name):
     if name != 'SharedWallpaperSurface':
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class SharedWallpaperSurface(QuickSurface):
+    class SharedWallpaperSurface(QuickWindow):
         """A Quick surface that also supplies its wallpaper frame to nested panels."""
         frameChanged = Signal()
 
@@ -39,8 +39,9 @@ def __getattr__(name):
                 return layer
             if not create or self.quickWindow() is None:
                 return None
-            # QQuickWidget can replace its quickWindow while a dock changes top-level
-            # state. The old contentItem (and its wallpaper child) is then already gone.
+            # The quick window can be re-parented while a dock changes top-level
+            # state. The old contentItem (and its wallpaper child) may then already
+            # be gone, so rebuild the layer instead of dereferencing it.
             self.wallpaper = WallpaperLayer(self)
             return self.wallpaper
 

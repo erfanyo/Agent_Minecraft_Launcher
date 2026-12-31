@@ -8,16 +8,15 @@ ActionButton {
     signal favoriteVersion()
     leftPadding: 2; rightPadding: 2
     Accessible.name: hint
-    ToolTip.visible: hovered
-    ToolTip.text: hint
+    tipText: hint
     TapHandler {
         acceptedButtons: Qt.RightButton
         onTapped: menu.open()
     }
     Keys.onMenuPressed: menu.open()
-    Menu {
+    AppMenu {
         id: menu
         popupType: Popup.Window
-        MenuItem { text: favorite.versionLabel; onTriggered: favorite.favoriteVersion() }
+        AppMenuItem { text: favorite.versionLabel; onTriggered: favorite.favoriteVersion() }
     }
 }

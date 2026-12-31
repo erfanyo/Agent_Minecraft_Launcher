@@ -40,11 +40,9 @@ Button {
         onAccepted: button.fileChosen(selectedFile)
     }
 
-    component SourceMenu: Menu {
+    component SourceMenu: AppMenu {
         popupType: Popup.Window
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
-        palette.window: button.colors.content_panel
-        palette.windowText: button.colors.text
     }
     component PresetMenu: SourceMenu {
         id: variants
@@ -52,7 +50,7 @@ Button {
         title: slim ? button.labels.slim : button.labels.classic
         Instantiator {
             model: button.presets
-            MenuItem {
+            AppMenuItem {
                 required property string modelData
                 text: modelData
                 onTriggered: button.presetChosen(modelData, variants.slim)
@@ -64,13 +62,13 @@ Button {
     SourceMenu {
         id: sources
         y: button.height
-        MenuItem { text: button.labels.png; onTriggered: picker.open() }
+        AppMenuItem { text: button.labels.png; onTriggered: picker.open() }
         SourceMenu {
             id: profiles
             title: button.labels.accounts
             Instantiator {
                 model: button.accounts
-                MenuItem {
+                AppMenuItem {
                     required property var modelData
                     text: modelData.name
                     checked: modelData.current
@@ -79,7 +77,7 @@ Button {
                 onObjectAdded: (i, item) => profiles.insertItem(i, item)
                 onObjectRemoved: (i, item) => profiles.removeItem(item)
             }
-            MenuItem {
+            AppMenuItem {
                 text: button.labels.empty
                 visible: !button.accounts.length
                 height: visible ? implicitHeight : 0

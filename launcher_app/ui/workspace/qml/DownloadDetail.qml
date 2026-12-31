@@ -31,8 +31,7 @@ Item {
             ActionButton {
                 colors: page.colors; text: page.labels.retry
                 visible: page.hasRetry; enabled: page.canRetry; onClicked: page.retry()
-                ToolTip.visible: hovered
-                ToolTip.text: page.labels.retryHint
+                tipText: page.labels.retryHint
             }
         }
     }

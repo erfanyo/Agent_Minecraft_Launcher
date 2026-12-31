@@ -32,6 +32,8 @@ ActionButton {
 
     LayoutMirroring.enabled: colors.rtl
     LayoutMirroring.childrenInherit: true
+    // 悬停在右侧展开箭头时只由箭头显示提示,避免与主按钮重复弹两个气泡。
+    tipEnabled: !more.hovered
     rightPadding: showMore ? 44 : leftPadding
     onClicked: if (menuOnClick) openMenu()
     background: Rectangle {
@@ -61,6 +63,7 @@ ActionButton {
     }
     ActionButton {
         id: more
+        objectName: "homeMoreButton"
         anchors.right: parent.right
         anchors.rightMargin: 6
         anchors.verticalCenter: parent.verticalCenter
@@ -68,9 +71,8 @@ ActionButton {
         visible: homeAction.showMore
         colors: homeAction.colors
         text: homeAction.moreText
-        Accessible.name: homeAction.moreLabel
-        ToolTip.visible: hovered
-        ToolTip.text: homeAction.moreLabel
+        Accessible.name: homeAction.moreLabel.length > 0 ? homeAction.moreLabel : homeAction.tipText
+        tipText: homeAction.moreLabel.length > 0 ? homeAction.moreLabel : homeAction.tipText
         onClicked: {
             if (homeAction.menuEntries.length > 0) {
                 homeAction.openMenu()
@@ -80,7 +82,7 @@ ActionButton {
             homeAction.moreRequested(p.x, p.y)
         }
     }
-    Menu {
+    AppMenu {
         id: menu
         objectName: "homeMenu"
         popupType: Popup.Window
@@ -104,13 +106,12 @@ ActionButton {
     }
     Component {
         id: menuItem
-        MenuItem {
+        AppMenuItem {
             property string commandKey
             property string hint
             objectName: "homeMenuItem"
             onTriggered: homeAction.choose(commandKey)
-            ToolTip.visible: hovered && hint.length > 0
-            ToolTip.text: hint
+            tipText: hint
         }
     }
     Component {

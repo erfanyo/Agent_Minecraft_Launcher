@@ -68,8 +68,8 @@ class ServerPackBuilderDialog(QObject):
                        "warning": t("注意：无法判断适用端的 Mod 会保留；疑似含 Token、Webhook、RCON 密码的配置只会在报告中标记文件名，不会读取或显示密钥值。第一次启动仍应查看日志并人工复核。")},
         }
         if self._standalone:
-            from launcher_app.ui.workspace.quick_surface import QuickSurface
-            self._surface = QuickSurface("ServerConversion.qml", properties, None)
+            from launcher_app.ui.workspace.quick_window import QuickWindow
+            self._surface = QuickWindow("ServerConversion.qml", properties)
             self._surface.setWindowModality(Qt.WindowModality.NonModal)
             self._surface.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, False)
             self._surface.setWindowTitle(t('导出为服务端'))

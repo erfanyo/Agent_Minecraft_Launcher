@@ -59,8 +59,10 @@ Item {
         CopyText {
             text: page.compatRange; visible: !!text
             HoverHandler { id: hover }
-            ToolTip.visible: hover.hovered && !!page.rangeTip
-            ToolTip.text: page.rangeTip
+            AppToolTip {
+                visible: hover.hovered && !!page.rangeTip
+                text: page.rangeTip
+            }
         }
         ColumnLayout {
             visible: page.loaded; Layout.fillWidth: true

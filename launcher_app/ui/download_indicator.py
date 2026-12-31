@@ -197,20 +197,24 @@ def bind_download_detail(page, log_lines, done, total, *, live=None, cancel=None
 
 def __getattr__(name):
     # The QQuickWidget indicator is legacy; production uses DownloadIndicatorScene.
+    # DownloadIndicator is now a full-QML host: a QQuickView (QuickWindow) that
+    # self-hosts StatusBall.qml, so the ball's drag/click live in QML and surface
+    # here through the same widget-style API as before.
     if name != "DownloadIndicator":
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class DownloadIndicator(QuickSurface):
-        """可在主窗口内拖动的状态球。"""
+    class DownloadIndicator(QuickWindow):
+        """可在主窗口内拖动的状态球（自托管 StatusBall.qml 的全 QML 版本）。"""
 
         clicked = Signal()
         shown = Signal()   # 显示时发出,主窗口据此把悬浮球摆到默认位置
 
         def __init__(self, parent=None):
-            super().__init__("StatusBall.qml", {}, parent)
-            # Composite the transparent overlay after the page underneath has been drawn.
-            self.setAttribute(Qt.WidgetAttribute.WA_AlwaysStackOnTop)
+            # 46x46 is applied both as root-item properties and as the view's fixed
+            # size so the ball is sized before and after show() (offscreen).
+            super().__init__("StatusBall.qml",
+                             {"interactive": True, "width": 46, "height": 46}, parent)
             self._value = 0
             self._maximum = 1
             self._completed = False
@@ -220,10 +224,16 @@ def __getattr__(name):
             self._dragging = None      # 悬浮球拖动偏移
             self._task_summary = None
             self._persistent_failure = False
+            self.ball = self.rootObject()
+            self.ball.clicked.connect(self.clicked.emit)
+            self.ball.dragFinished.connect(self._on_drag_finished)
             self.setFixedSize(46, 46)
-            self.setFocusPolicy(Qt.StrongFocus)
             self.setCursor(Qt.CursorShape.PointingHandCursor)
             self.setToolTip(t('AI 聊天'))
+
+        def _on_drag_finished(self, relative_x, relative_y):
+            self._dragging = None
+            self._relative_position = (float(relative_x), float(relative_y))
 
         def set_persistent_failure(self, value):
             self._persistent_failure = bool(value)
@@ -232,7 +242,6 @@ def __getattr__(name):
         def set_task_summary(self, active, waiting, failed=False):
             self._task_summary = (active, waiting, failed)
             self.setToolTip(t('AI 聊天') if not (active or waiting or failed) else t('{v0} 项进行中 · {v1} 项等待确认；点击查看任务与日志').format(v0=(active), v1=(waiting)))
-            self._sync_visual()
             self._sync_visual()
 
         def set_progress(self, done: int, total: int):
@@ -272,69 +281,31 @@ def __getattr__(name):
 
         def _sync_visual(self):
             active, confirmations, _ = self._task_summary or (0, 0, False)
-            root = self.rootObject()
-            root.setProperty("activeTasks", active)
-            root.setProperty("confirmations", confirmations)
-            root.setProperty("persistentFailure", self._persistent_failure)
-            root.setProperty("failed", self._failed)
-            root.setProperty("completed", self._completed)
-            root.setProperty("waiting", self._waiting)
-            root.setProperty("progress", max(0, min(1, self._value / max(1, self._maximum))))
-            root.setProperty("pressed", self._dragging is not None)
+            self.ball.setProperty("activeTasks", active)
+            self.ball.setProperty("confirmations", confirmations)
+            self.ball.setProperty("persistentFailure", self._persistent_failure)
+            self.ball.setProperty("failed", self._failed)
+            self.ball.setProperty("completed", self._completed)
+            self.ball.setProperty("waiting", self._waiting)
+            self.ball.setProperty("progress", max(0, min(1, self._value / max(1, self._maximum))))
+            self.ball.setProperty("pressed", self._dragging is not None)
 
-        def focusInEvent(self, event):
-            super().focusInEvent(event)
-            self.rootObject().setProperty("keyboardFocus", True)
-
-        def focusOutEvent(self, event):
-            super().focusOutEvent(event)
-            self.rootObject().setProperty("keyboardFocus", False)
         def showEvent(self, e):
             super().showEvent(e)
             self.shown.emit()
 
-        def mousePressEvent(self, e):
-            if e.button() == Qt.MouseButton.LeftButton:
-                # 子控件坐标不依赖 Wayland 不可靠的顶层窗口全局定位。
-                self._dragging = e.position().toPoint()
-                self._press_pos = self.mapToParent(self._dragging)
-                self._start_pos = self.pos()
-                self._sync_visual()
-                e.accept()
+        # ---- QML position: the ball's x/y within the view (as in DownloadIndicatorScene) ----
+        def pos(self):
+            return QPoint(int(self.ball.property("x") or 0),
+                          int(self.ball.property("y") or 0))
 
-        def keyPressEvent(self, event):
-            if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
-                if not event.isAutoRepeat():
-                    self.clicked.emit()
-                event.accept()
-            else:
-                super().keyPressEvent(event)
+        def geometry(self):
+            return QRect(int(self.ball.property("x") or 0),
+                         int(self.ball.property("y") or 0), 46, 46)
 
-        def mouseMoveEvent(self, e):
-            if self._dragging is not None:
-                parent = self.parentWidget()
-                if parent is not None:
-                    point = self.mapToParent(e.position().toPoint()) - self._dragging
-                    x = max(0, min(point.x(), parent.width() - self.width()))
-                    y = max(0, min(point.y(), parent.height() - self.height()))
-                    self.move(x, y)
-                e.accept()
+        def move(self, x, y):
+            self.ball.setProperty("x", int(x))
+            self.ball.setProperty("y", int(y))
 
-        def mouseReleaseEvent(self, e):
-            if self._dragging is not None:
-                dist = (self.pos() - self._start_pos).manhattanLength()
-                self._dragging = None
-                self._sync_visual()
-                if dist < 6:      # 基本没动 → 视为点击
-                    self.move(self._start_pos)
-                    self.clicked.emit()
-                else:
-                    parent = self.parentWidget()
-                    if parent is not None:
-                        self._relative_position = (
-                            self.x() / max(1, parent.width() - self.width()),
-                            self.y() / max(1, parent.height() - self.height()),
-                        )
-                e.accept()
     globals()["DownloadIndicator"] = DownloadIndicator
     return DownloadIndicator

@@ -76,17 +76,17 @@ Rectangle {
                     }
                 }
                 TapHandler { acceptedButtons: Qt.RightButton; onTapped: editMenu.popup() }
-                Menu {
+                AppMenu {
                     id: editMenu
                     popupType: Popup.Window
-                    MenuItem { text: panel.labels.undo; enabled: input.canUndo; onTriggered: input.undo() }
-                    MenuItem { text: panel.labels.redo; enabled: input.canRedo; onTriggered: input.redo() }
+                    AppMenuItem { text: panel.labels.undo; enabled: input.canUndo; onTriggered: input.undo() }
+                    AppMenuItem { text: panel.labels.redo; enabled: input.canRedo; onTriggered: input.redo() }
                     MenuSeparator {}
-                    MenuItem { text: panel.labels.cut; enabled: !!input.selectedText; onTriggered: input.cut() }
-                    MenuItem { text: panel.labels.copy; enabled: !!input.selectedText; onTriggered: input.copy() }
-                    MenuItem { text: panel.labels.paste; onTriggered: panel.pasteRequested() }
-                    MenuItem { text: panel.labels.remove; enabled: !!input.selectedText; onTriggered: input.remove(input.selectionStart,input.selectionEnd) }
-                    MenuItem { text: panel.labels.all; onTriggered: input.selectAll() }
+                    AppMenuItem { text: panel.labels.cut; enabled: !!input.selectedText; onTriggered: input.cut() }
+                    AppMenuItem { text: panel.labels.copy; enabled: !!input.selectedText; onTriggered: input.copy() }
+                    AppMenuItem { text: panel.labels.paste; onTriggered: panel.pasteRequested() }
+                    AppMenuItem { text: panel.labels.remove; enabled: !!input.selectedText; onTriggered: input.remove(input.selectionStart,input.selectionEnd) }
+                    AppMenuItem { text: panel.labels.all; onTriggered: input.selectAll() }
                 }
             }
         }
@@ -103,8 +103,11 @@ Rectangle {
                 Layout.preferredHeight: 34
                 implicitHeight: 34
                 hoverEnabled: true
-                ToolTip.visible: hovered
-                ToolTip.text: Accessible.name
+                property string tipText: Accessible.name
+                AppToolTip {
+                    visible: tool.hovered && tool.tipText.length > 0
+                    text: tool.tipText
+                }
                 palette.buttonText: panel.colors.text
                 onClicked: {
                     if ((key === "model" || key === "preferences") && choices.opened
@@ -132,7 +135,7 @@ Rectangle {
                 key: panel.running ? "stop" : "send"; visible: panel.running || panel.hasModel
                 text: panel.running ? "■" : panel.labels.send
                 Accessible.name: panel.running ? panel.labels.stopTip : panel.labels.sendTip
-                ToolTip.text: panel.running ? panel.labels.stopTip : panel.labels.sendTip + " · " + panel.used + " / " + panel.limit
+                tipText: panel.running ? panel.labels.stopTip : panel.labels.sendTip + " · " + panel.used + " / " + panel.limit
                 palette.buttonText: "#ffffff"
                 font.pixelSize: 18
                 font.bold: true

@@ -170,10 +170,10 @@ class InstanceLaunchOptionsController(QObject):
 def __getattr__(name):
     if name != 'InstanceLaunchOptions':
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class InstanceLaunchOptions(QuickSurface):
-        """Standalone QuickSurface wrapper; keeps the legacy widget page API."""
+    class InstanceLaunchOptions(QuickWindow):
+        """Standalone Qt Quick wrapper; keeps the legacy page API."""
 
         def __init__(self, directory, minecraft, manage):
             super().__init__("InstanceLaunchOptions.qml", launch_options_properties(directory, minecraft))

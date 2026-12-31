@@ -8,7 +8,7 @@ from launcher_app.ui.terracotta_page import TerracottaPage
 
 
 @pytest.fixture
-def page(qtbot, tmp_path, monkeypatch):
+def page(qtbot, tmp_path, monkeypatch, request):
     api = SimpleNamespace(get_config=lambda key, default=None: default, set_config=lambda *args: None,
                           data_path=lambda name: str(tmp_path / name))
     monkeypatch.setattr("settings.load_settings", lambda: {})
@@ -16,7 +16,7 @@ def page(qtbot, tmp_path, monkeypatch):
     monkeypatch.setattr(lan, "_terracotta_port", None)
     monkeypatch.setattr(lan, "_save_join_address_to_selected_instance", lambda *args: "saved")
     widget = TerracottaPage(api)
-    qtbot.addWidget(widget)
+    request.addfinalizer(widget.deleteLater)
     widget.timer.stop()
     return widget
 

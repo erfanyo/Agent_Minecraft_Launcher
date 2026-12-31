@@ -106,10 +106,10 @@ class KubejsController(QObject):
 def __getattr__(name):
     if name != 'KubejsViewer':
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class KubejsViewer(QuickSurface):
-        """Standalone QuickSurface wrapper; keeps the legacy widget viewer API."""
+    class KubejsViewer(QuickWindow):
+        """Standalone Qt Quick wrapper; keeps the legacy viewer API."""
 
         def __init__(self, root, parent=None):
             super().__init__("KubeScripts.qml", kubejs_viewer_properties(), parent)

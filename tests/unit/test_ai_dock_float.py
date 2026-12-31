@@ -2,6 +2,7 @@
 import os
 import threading
 import unittest
+import pytest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
@@ -83,7 +84,9 @@ class FloatingDockTests(unittest.TestCase):
                 from launcher_app.ai.chat_workspace import ChatWorkspace
                 self._container = ChatWorkspace()
                 self.tabs = self._container.rootObject()
-                self.setWidget(self._container)
+                # QQuickView 内容经 createWindowContainer 嵌入 QWidget 布局。
+                self._container_widget = QWidget.createWindowContainer(self._container)
+                self.setWidget(self._container_widget)
                 self._dock_header = _DockHeader(self, self.tabs, self._container)
                 self.topLevelChanged.connect(self._on_floating_changed)
 
@@ -94,7 +97,7 @@ class FloatingDockTests(unittest.TestCase):
         dock.show()
         dock.setFloating(True)
         self.app.processEvents()
-        self.assertIs(dock.widget(), dock._container)
+        self.assertIs(dock.widget(), dock._container_widget)
         self.assertIs(dock._dock_header.view, dock._container)
         self.assertEqual(dock._dock_header.height(), 58)
         self.assertFalse(dock.windowFlags() & Qt.WindowType.FramelessWindowHint)
@@ -104,7 +107,7 @@ class FloatingDockTests(unittest.TestCase):
         self.assertTrue(int(dock.features()) & 2)
         dock.setFloating(False)
         self.app.processEvents()
-        self.assertIs(dock.widget(), dock._container)
+        self.assertIs(dock.widget(), dock._container_widget)
         self.assertFalse(dock._container.testAttribute(Qt.WidgetAttribute.WA_AlwaysStackOnTop))
         self.assertEqual(dock._dock_header.height(), 58)
         self.assertEqual(dock._container.rootObject().property("pageTop"), 58)
@@ -213,7 +216,8 @@ class FloatingDockTests(unittest.TestCase):
         main = QMainWindow()
         dock = QDockWidget("AI 助手", main)
         view = ChatWorkspace()
-        dock.setWidget(view)
+        # createWindowContainer owns the wrapped view; closing main tears it down.
+        dock.setWidget(QWidget.createWindowContainer(view))
         tabs = view.rootObject()
         header = _DockHeader(dock, tabs, view)
         dock.topLevelChanged.connect(header.update_floating_state)
@@ -418,7 +422,7 @@ class FloatingDockTests(unittest.TestCase):
         dock = Probe('AI 助手', main)
         view = ChatWorkspace()
         dock._container = view
-        dock.setWidget(view)
+        dock.setWidget(QWidget.createWindowContainer(view))
         tabs = view.rootObject()
         dock._dock_header = _DockHeader(dock, tabs, view)
         dock.topLevelChanged.connect(dock._on_floating_changed)
@@ -526,7 +530,7 @@ class FloatingDockTests(unittest.TestCase):
         dock = QDockWidget(main)
         main.addDockWidget(Qt.RightDockWidgetArea, dock)
         view = ChatWorkspace()
-        dock.setWidget(view)
+        dock.setWidget(QWidget.createWindowContainer(view))
         main.show()
         frame = FloatingResizeFrame(dock, view)
         frame.sync()
@@ -575,8 +579,8 @@ class FloatingDockTests(unittest.TestCase):
 
         dock = Probe()
         container = SharedWallpaperSurface("ChatBackdrop.qml", {})
-        QVBoxLayout(container)
-        dock.setWidget(container)
+        dock._container = container
+        dock.setWidget(QWidget.createWindowContainer(container))
         dock.settings = {'ai_response_style': 'plain'}
         dock._agent_cancel = threading.Event()
         dock.show()

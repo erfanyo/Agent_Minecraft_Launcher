@@ -180,11 +180,13 @@ def hit_test(hwnd, sx, sy) -> int:
 
 def __getattr__(name):
     # The QQuickWidget title bar is legacy; production TitleBarScene uses the shared root.
+    # FramelessTitleBar is now a full-QML host: a QQuickView (QuickWindow) that
+    # self-hosts WorkspaceTitle.qml, keeping the widget-style API for callers.
     if name != "FramelessTitleBar":
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class FramelessTitleBar(TitleBarController, QuickSurface):
+    class FramelessTitleBar(TitleBarController, QuickWindow):
         def __init__(self, window, title="AMCL"):
             super().__init__("WorkspaceTitle.qml", _title_bar_properties(title), window)
             _bind_title_bar(self, self.rootObject(), window)

@@ -56,8 +56,8 @@ def setup_player_page(form, directory):
 
 
 def player_page(directory):
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
-    page = QuickSurface('ServerPlayers.qml', player_page_properties())
+    from launcher_app.ui.workspace.quick_window import QuickWindow
+    page = QuickWindow('ServerPlayers.qml', player_page_properties())
     setup_player_page(page.rootObject(), directory)
     return page
 
@@ -108,7 +108,7 @@ def setup_runtime_page(form, directory):
 
 
 def runtime_page(directory, report):
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
-    page = QuickSurface('ServerRuntime.qml', runtime_page_properties(directory, report))
+    from launcher_app.ui.workspace.quick_window import QuickWindow
+    page = QuickWindow('ServerRuntime.qml', runtime_page_properties(directory, report))
     setup_runtime_page(page.rootObject(), directory)
     return page

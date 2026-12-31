@@ -26,7 +26,7 @@ class NativeTaskTabs(QObject, TaskPages):
     def _add_widget(self, page):
         flags = Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
         owner = self.host.parentWidget()
-        if owner is not None:
+        if owner is not None and getattr(owner, "isWidgetType", lambda: False)():
             page.setParent(owner, flags)
         else:
             page.setParent(None, flags)

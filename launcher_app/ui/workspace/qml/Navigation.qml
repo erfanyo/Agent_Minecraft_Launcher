@@ -232,7 +232,7 @@ Rectangle {
                 width: 16; height: 16; source: parent.symbol
             }
             colors: root.colors
-            ToolTip.visible: hovered && !modelData.hint && contentItem.truncated
+            tipEnabled: !modelData.hint
             Accessible.description: modelData.hint || ""
             text: modelData.label
             alignStart: root.vertical

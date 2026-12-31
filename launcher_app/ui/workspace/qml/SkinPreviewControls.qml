@@ -56,8 +56,10 @@ ColumnLayout {
         palette.button: panel.colors.btn_bg
         palette.buttonText: panel.colors.text
         Accessible.name: currentText
-        ToolTip.text: currentText
-        ToolTip.visible: hovered
+        AppToolTip {
+            visible: parent.hovered
+            text: parent.currentText
+        }
         onActivated: index => panel.sourceChosen(index)
     }
 

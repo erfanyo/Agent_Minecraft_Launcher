@@ -7,14 +7,14 @@ pytestmark = pytest.mark.ui
 
 
 @pytest.mark.parametrize('format', ['zip', 'curseforge', 'mrpack'])
-def test_export_runs_in_worker_and_reports_to_status_ball(hub, qtbot, tmp_path, monkeypatch, format):
+def test_export_runs_in_worker_and_reports_to_status_ball(hub, qtbot, tmp_path, monkeypatch, format, request):
     monkeypatch.setattr('launcher_app.ui.ui_notifications.notifications_enabled', lambda: True)
     source = tmp_path / 'instance'
     (source / 'config').mkdir(parents=True)
     file = source / 'config/example.txt'
     file.write_text('sample config')
     dialog = PackExportDialog('测试实例', str(source), base='1.21.1', loader='fabric', loader_version='0.19.5')
-    qtbot.addWidget(dialog._surface)
+    request.addfinalizer(dialog._surface.deleteLater)
     output = tmp_path / ('output.mrpack' if format == 'mrpack' else 'output.zip')
     dialog.root.setProperty("output", str(output))
     dialog.root.setProperty("format", format)
@@ -28,12 +28,12 @@ def test_export_runs_in_worker_and_reports_to_status_ball(hub, qtbot, tmp_path, 
     assert file.read_text() == 'sample config'
 
 
-def test_existing_export_is_not_overwritten(hub, qtbot, tmp_path, monkeypatch):
+def test_existing_export_is_not_overwritten(hub, qtbot, tmp_path, monkeypatch, request):
     monkeypatch.setattr('launcher_app.ui.ui_notifications.notifications_enabled', lambda: True)
     source = tmp_path / 'source'
     source.mkdir()
     dialog = PackExportDialog('实例', str(source))
-    qtbot.addWidget(dialog._surface)
+    request.addfinalizer(dialog._surface.deleteLater)
     output = tmp_path / 'existing.zip'
     output.write_bytes(b'original')
     dialog.root.setProperty("output", str(output))
@@ -126,7 +126,6 @@ def test_standalone_quick_surface_still_closes(tmp_path, qtbot):
     source = tmp_path / 'instance'
     source.mkdir()
     dialog = PackExportDialog('独立实例', str(source))
-    qtbot.addWidget(dialog._surface)
     dialog.show()
     assert dialog.isVisible()
     with qtbot.waitSignal(dialog.finished, timeout=1000):

@@ -59,7 +59,7 @@ class SmartImportPreview(QObject):
         self._accepted = False
         self._closing = False
         self.report = report
-        from launcher_app.ui.workspace.quick_surface import QuickSurface
+        from launcher_app.ui.workspace.quick_window import QuickWindow
         components = report.get('components', [])
         defaults = set(report.get('defaultSelected') or [])
         self.choices = {}
@@ -92,7 +92,7 @@ class SmartImportPreview(QObject):
                 server=t('服务端名称：'), version=t('Minecraft 版本：'), loader=t('客户端加载器：'),
                 ai=t('让 AI 整理作者说明'), close=t('仅查看，关闭'), install=t('按勾选项导入')))
         if self._standalone:
-            self._surface = QuickSurface('SmartImport.qml', properties, None)
+            self._surface = QuickWindow('SmartImport.qml', properties)
             self._surface.setWindowTitle(t('智能导入 · 检测结果'))
             self._surface.resize(760, 680)
             self._surface.installEventFilter(self)

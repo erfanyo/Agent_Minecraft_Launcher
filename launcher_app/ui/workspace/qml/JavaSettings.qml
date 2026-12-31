@@ -34,13 +34,13 @@ SettingsPage {
             colors: page.colors; primary: true; enabled: !page.busy
             text: page.labels.prepare
             onClicked: versions.opened ? versions.close() : versions.open()
-            Menu {
+            AppMenu {
                 id: versions
                 y: prepare.height
                 closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
                 Repeater {
                     model: [8, 17, 21, 25]
-                    MenuItem {
+                    AppMenuItem {
                         required property int modelData
                         text: "Java " + modelData
                         onTriggered: page.prepare(modelData)

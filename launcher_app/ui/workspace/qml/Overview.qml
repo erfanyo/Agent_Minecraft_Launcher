@@ -59,7 +59,7 @@ Rectangle {
                     ActionButton {
                         required property var modelData
                         colors: card.colors; text: modelData.label
-                        ToolTip.visible: hovered; ToolTip.text: modelData.description
+                        tipText: modelData.description
                         onClicked: card.maintain(modelData.key)
                     }
                 }

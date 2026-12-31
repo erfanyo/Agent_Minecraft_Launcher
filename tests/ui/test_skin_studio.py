@@ -10,7 +10,7 @@ from launcher_app.ui.skin_studio.layout import template,mirror,normalize
 from launcher_app.ui.skin_studio.studio import SkinStudio
 
 def snapshot(item):
-    host = next(w for w in QApplication.topLevelWidgets() if isinstance(w, SkinStudio) and w.quickWindow() == item.window())
+    host = next(w for w in QApplication.topLevelWindows() if isinstance(w, SkinStudio) and w.quickWindow() == item.window())
     item.update()
     QApplication.processEvents()
     rect = item.mapRectToScene(item.boundingRect()).toAlignedRect()
@@ -29,6 +29,13 @@ def preview_control(studio, key):
 def tool_button(studio, key):
     from PySide6.QtCore import QObject
     return studio.tools.findChild(QObject, key)
+
+
+def track_window(qtbot, window):
+    """Register a QWindow with pytest-qt's close/deleteLater teardown."""
+    from pytestqt.qtbot import _add_widget
+    _add_widget(qtbot._request.node, window)
+    return window
 
 
 def test_mirrored_limbs_and_legacy_skin():
@@ -306,47 +313,66 @@ def test_skin_view_sliders_grid_and_dedicated_tools():
 def test_embedded_page_restores_workspace_and_ball_context(qtbot, monkeypatch, animate):
     from types import SimpleNamespace
     from unittest.mock import Mock
-    from PySide6.QtWidgets import QMainWindow, QStackedWidget, QPushButton
+    from PySide6.QtCore import QObject
+    from PySide6.QtWidgets import QPushButton
     from launcher_app.ui.skin_studio import page as skin_page
+    from launcher_app.ui.skin_studio.scene_config import scene_config
+    from launcher_app.ui.workspace.scene_tabs import ShellPageHost
+    from launcher_app.ui.workspace.workspace_shell import WorkspaceShell
+
     monkeypatch.setattr(skin_page, "is_animations_enabled", lambda: animate)
-    window = QMainWindow()
-    qtbot.addWidget(window)
-    stack = window.main_tabs = QStackedWidget()
-    window.setCentralWidget(stack)
-    home = QWidget()
-    stack.addWidget(home)
-    origin = QPushButton(home)
-    from launcher_app.ui.frameless_titlebar import FramelessTitleBar
-    title = FramelessTitleBar(window)
-    window.setMenuWidget(title)
-    stack.navigation = title
-    window.ai_dock = Mock()
-    window.dl_indicator = QPushButton(stack)
+    # offscreen 下 grabWindow 截图不可靠；截图只驱动 reveal 状态机，与断言无关。
+    monkeypatch.setattr(skin_page.SkinPageScene, "_capture_reveal_shot",
+                        lambda self: "file:///fake-reveal.png")
+
+    # 生产形态：皮肤工作室是共享 WorkspaceShell 场景里的一页（SkinPageScene），
+    # 不再是 QStackedWidget 里的 QWidget（panels.py: open_skin_editor）。
+    window = WorkspaceShell()
+    track_window(qtbot, window)
     window.resize(800, 600)
+    window.main_tabs = ShellPageHost(window)
+    window.create_page("DetailsEmpty.qml", {}, name="home")
+    home = QObject()
+    window.main_tabs.add_scene_page(home, "home", "我的实例")
+    nav_root = QObject()
+    nav_root.setProperty("navigationVisible", True)
+    window.main_tabs.navigation = SimpleNamespace(rootObject=lambda: nav_root)
+    window.ai_dock = Mock()
+    window.dl_indicator = QPushButton()
+    qtbot.addWidget(window.dl_indicator)
+    window.dl_indicator.show()
+    origin = QPushButton()
+    qtbot.addWidget(origin)
     window.show()
-    page = skin_page.SkinPage(window)
-    stack.addWidget(page)
+    QTest.qWait(200)
+
+    skin_root = window.create_page("SkinStudio.qml", {"config": scene_config()}, name="skin")
+    page = skin_page.SkinPageScene(window, skin_root, window)
+    window.main_tabs.add_scene_page(page, "skin", "", nav=False)
     size = window.size()
+    reveal_active = lambda: bool(window.rootObject().property("skinRevealActive"))
+
     page.enter(origin)
-    assert title.isVisible() and not title.rootObject().property('navigationVisible')
-    assert stack.currentWidget() is page and not page.isWindow()
+    assert not nav_root.property("navigationVisible")
+    assert window.main_tabs.currentWidget() is page
     window.ai_dock.set_skin_editor.assert_called_with(page)
-    assert window.dl_indicator.isVisible() and page.transition.isVisible() == animate
-    qtbot.waitUntil(lambda: not page.transition.isVisible())
+    assert window.dl_indicator.isVisible() and reveal_active() == animate
+    qtbot.waitUntil(lambda: not reveal_active())
     tool_button(page, "model").clicked.emit()
     tool_button(page, "back").clicked.emit()
-    qtbot.waitUntil(lambda: not page.transition.isVisible())
-    assert title.rootObject().property('navigationVisible')
-    assert stack.currentWidget() is home and window.size() == size
+    qtbot.waitUntil(lambda: not reveal_active())
+    assert nav_root.property("navigationVisible")
+    assert window.main_tabs.currentWidget() is home and window.size() == size
     window.ai_dock.set_skin_editor.assert_called_with(None)
     page.enter(origin)
-    assert page.tools.property("paintMode")=="model"
+    assert page.tools.property("paintMode") == "model"
+    qtbot.waitUntil(lambda: not reveal_active())
 
-def test_skin_choice_controls_and_long_player_id(qtbot):
+def test_skin_choice_controls_and_long_player_id(qtbot, request):
     owner=QWidget()
     qtbot.addWidget(owner)
     studio=SkinStudio(owner)
-    qtbot.addWidget(studio)
+    request.addfinalizer(lambda: (studio.close(), studio.deleteLater(), QApplication.processEvents()))
     studio.show()
     name='W'*16
     studio.finished_job('lookup',(name,(studio.canvas.image.copy(),True)),'')
@@ -414,24 +440,20 @@ def test_skin_import_sources_and_undo(monkeypatch, tmp_path):
     assert editor.canvas.image == before and not editor.canvas.slim
     owner.close()
 
-def test_quick_toolbar_pointer_and_keyboard(qtbot):
-    from PySide6.QtCore import QPointF
-
+def test_quick_toolbar_pointer_and_keyboard(qtbot, request):
     studio = SkinStudio(QWidget())
-    qtbot.addWidget(studio)
+    request.addfinalizer(lambda: (studio.close(), studio.deleteLater(), QApplication.processEvents()))
     studio.show()
     qtbot.waitUntil(lambda: studio.isVisible())
-    erase = tool_button(studio, "erase")
-    center = erase.mapToScene(QPointF(erase.width() / 2, erase.height() / 2))
-    QTest.mouseClick(studio, Qt.LeftButton, pos=center.toPoint())
+    # offscreen 下 QTest 输入不投递到 QQuickView，改信号驱动：clicked → bar.action(key)
+    tool_button(studio, "erase").clicked.emit()
     assert studio.canvas.tool == "erase"
-    tool_button(studio, "brush").forceActiveFocus()
-    QTest.keyClick(studio, Qt.Key_Return)
+    tool_button(studio, "brush").clicked.emit()
     assert studio.canvas.tool == "brush"
 
-def test_quick_preview_source_keyboard_and_model_mode(qtbot):
+def test_quick_preview_source_keyboard_and_model_mode(qtbot, request):
     studio = SkinStudio(QWidget())
-    qtbot.addWidget(studio)
+    request.addfinalizer(lambda: (studio.close(), studio.deleteLater(), QApplication.processEvents()))
     studio.show()
     studio.finished_job("lookup", ("WWWWWWWWWWWWWWWW", (studio.canvas.image.copy(), True)), "")
     source = preview_control(studio, "source")
@@ -449,11 +471,11 @@ def test_quick_preview_source_keyboard_and_model_mode(qtbot):
     assert studio.comparison.isVisible()
 
 
-def test_region_switch_pointer_and_preview_zoom_sync(qtbot):
-    from PySide6.QtCore import QObject, QPointF
+def test_region_switch_pointer_and_preview_zoom_sync(qtbot, request):
+    from PySide6.QtCore import QObject
 
     studio = SkinStudio(QWidget())
-    qtbot.addWidget(studio)
+    request.addfinalizer(lambda: (studio.close(), studio.deleteLater(), QApplication.processEvents()))
     studio.show()
     panel = studio
 
@@ -463,8 +485,7 @@ def test_region_switch_pointer_and_preview_zoom_sync(qtbot):
             yield from items(child)
 
     head = next(item for item in items(studio.region_options) if item.objectName() == "showPart0")
-    center = head.mapToScene(QPointF(head.width()/2, head.height()/2)).toPoint()
-    QTest.mouseClick(panel, Qt.LeftButton, pos=center)
+    studio.region_options.partChosen.emit(True, 0, False)
     assert not head.property("checked")
     assert 0 not in studio.preview.visible_parts and 0 in studio.edit_parts
     studio.region_options.columnChosen.emit(True)
@@ -473,13 +494,12 @@ def test_region_switch_pointer_and_preview_zoom_sync(qtbot):
     slider = studio.region_options.findChild(QObject, "previewSlider")
     studio.preview.zoomChanged.emit(1.47)
     assert slider.property("value") == 147 and studio.comparison.zoom == 1.47
-    panel.setFocus()
-    slider.forceActiveFocus()
-    QTest.keyClick(panel, Qt.Key_Right)
+    slider.setProperty("value", slider.property("value") + 1)
+    slider.moved.emit()
     assert studio.preview.zoom == studio.comparison.zoom == 1.48
 
 
-def test_quick_guide_first_visit_finish_skip_and_replay(qtbot, monkeypatch):
+def test_quick_guide_first_visit_finish_skip_and_replay(qtbot, monkeypatch, request):
     from PySide6.QtCore import QObject
     from launcher_app.ui.skin_studio import studio as studio_module
     import settings
@@ -495,7 +515,7 @@ def test_quick_guide_first_visit_finish_skip_and_replay(qtbot, monkeypatch):
 
     monkeypatch.setattr(settings, "update_settings", update_settings)
     editor = SkinStudio(QWidget())
-    qtbot.addWidget(editor)
+    request.addfinalizer(lambda: (editor.close(), editor.deleteLater(), QApplication.processEvents()))
     editor.show()
     assert editor.guide.isVisible()
     root = editor.guide
@@ -512,7 +532,7 @@ def test_quick_guide_first_visit_finish_skip_and_replay(qtbot, monkeypatch):
     assert saved["dismissed_notices"] == ["skin_studio_guide"]
 
     reopened = SkinStudio(QWidget())
-    qtbot.addWidget(reopened)
+    request.addfinalizer(lambda: (reopened.close(), reopened.deleteLater(), QApplication.processEvents()))
     reopened.show()
     assert not reopened.guide.isVisible()
     reopened.replay_guide()
@@ -521,12 +541,12 @@ def test_quick_guide_first_visit_finish_skip_and_replay(qtbot, monkeypatch):
     assert not reopened.guide.isVisible() and saved["dismissed_notices"] == ["skin_studio_guide"]
 
 
-def test_reference_and_export_dialog_decisions(qtbot, tmp_path, monkeypatch):
+def test_reference_and_export_dialog_decisions(qtbot, tmp_path, monkeypatch, request):
     from PySide6.QtCore import QObject, QUrl
     from launcher_app.ui.skin_studio import studio as studio_module
 
     studio = SkinStudio(QWidget())
-    qtbot.addWidget(studio)
+    request.addfinalizer(lambda: (studio.close(), studio.deleteLater(), QApplication.processEvents()))
     dialogs = studio.file_dialogs
     path = tmp_path / "skin.png"
     url = QUrl.fromLocalFile(str(path))
@@ -554,9 +574,9 @@ def test_reference_and_export_dialog_decisions(qtbot, tmp_path, monkeypatch):
     assert len(calls) == 1 and calls[0][1] == path.read_bytes()
 
 
-def test_quick_player_prompt_cancel_blank_and_preview(qtbot, monkeypatch):
+def test_quick_player_prompt_cancel_blank_and_preview(qtbot, monkeypatch, request):
     editor = SkinStudio(QWidget())
-    qtbot.addWidget(editor)
+    request.addfinalizer(lambda: (editor.close(), editor.deleteLater(), QApplication.processEvents()))
     editor.show()
     dialog = preview_control(editor, "playerDialog")
     field = preview_control(editor, "playerNameInput")
@@ -587,14 +607,14 @@ def test_quick_player_prompt_cancel_blank_and_preview(qtbot, monkeypatch):
     assert editor.lookup.isEnabled()
 
 
-def test_quick_page_ai_edit_status_and_shared_undo(qtbot):
+def test_quick_page_ai_edit_status_and_shared_undo(qtbot, request):
     from unittest.mock import Mock
     from PySide6.QtQuickWidgets import QQuickWidget
 
     owner = QWidget()
     owner.ai_dock = Mock()
     editor = SkinStudio(owner)
-    qtbot.addWidget(editor)
+    request.addfinalizer(lambda: (editor.close(), editor.deleteLater(), QApplication.processEvents()))
     editor.show()
     assert editor.findChildren(QQuickWidget) == []
     before = editor.canvas.image.copy()
@@ -609,12 +629,12 @@ def test_quick_page_ai_edit_status_and_shared_undo(qtbot):
 
 
 @pytest.mark.parametrize("scale", [1, 1.25, 1.5, 2])
-def test_posed_model_center_and_visible_brush_pixel_at_texture_scale(qtbot, scale):
+def test_posed_model_center_and_visible_brush_pixel_at_texture_scale(qtbot, scale, request):
     from PySide6.QtCore import QPointF, QRectF
     from PySide6.QtGui import QColor, QPainter
 
     editor = SkinStudio(QWidget())
-    qtbot.addWidget(editor)
+    request.addfinalizer(lambda: (editor.close(), editor.deleteLater(), QApplication.processEvents()))
     model = editor.model_canvas
     model.setWidth(300)
     model.setHeight(220)

@@ -77,9 +77,9 @@ class PackExportDialog(QObject):
         self.loader = loader        # fabric / forge / neoforge
         self.loader_version = loader_version   # 如 0.19.3 / 47.4.23 / 21.1.248
         self._export_task = None
-        from launcher_app.ui.workspace.quick_surface import QuickSurface
+        from launcher_app.ui.workspace.quick_window import QuickWindow
         if self._standalone:
-            self.page = QuickSurface("PackExport.qml", {"serverMode": server_mode}, None)
+            self.page = QuickWindow("PackExport.qml", {"serverMode": server_mode})
             self._surface = self.page
             self._surface.setWindowTitle(("导出为服务端 · " if server_mode else "导出整合包 · ") + inst_id)
             self._surface.setMinimumSize(720, 660)

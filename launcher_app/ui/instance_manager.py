@@ -17,6 +17,7 @@ import re
 
 from os_platform.openpath import open_path  # 跨平台打开文件/文件夹(替代 os.startfile)
 from PySide6.QtCore import QObject, QUrl, Qt
+from PySide6.QtWidgets import QWidget
 
 from launcher_app.ui.quick_center import PageHandle, QuickCenterShell, ScenePage
 from launcher_app.ui.workspace.quick_theme import QML_DIR, theme
@@ -478,8 +479,8 @@ class InstanceManagerController(InstanceResourceActions):
         }}
         # 直接调用（没有选中实例/未创建场景）时保留独立页面，供既有测试与独立入口使用。
         if self.shell is None:
-            from launcher_app.ui.workspace.quick_surface import QuickSurface
-            templates = QuickSurface("InstanceCommands.qml", properties)
+            from launcher_app.ui.workspace.quick_window import QuickWindow
+            templates = QuickWindow("InstanceCommands.qml", properties)
         else:
             templates = self._create_page("InstanceCommands.qml", properties)
         from pathlib import Path
@@ -660,9 +661,9 @@ def __getattr__(name):
     # Legacy QQuickWidget details wrapper; production uses InstanceManagerScene.
     if name != "InstanceManagerDialog":
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class InstanceManagerDialog(InstanceManagerController, QuickSurface):
+    class InstanceManagerDialog(InstanceManagerController, QuickWindow):
         """实例详情(可嵌入标签页):无模态,支持 set_instance 复用;也用 `InstanceDetailsView` 别名。"""
 
         def __init__(self, instance: dict = None, game_dir: str = None, parent=None):

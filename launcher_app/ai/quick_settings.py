@@ -118,9 +118,9 @@ class AISettingsDialog(QuickDialog):
 def __getattr__(name):
     if name != 'AIQuickSettingsForm':
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class AIQuickSettingsForm(QuickSurface):
+    class AIQuickSettingsForm(QuickWindow):
         valuesChanged = Signal()
 
         def __init__(self, settings, parent=None):

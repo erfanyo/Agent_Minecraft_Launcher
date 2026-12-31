@@ -80,7 +80,7 @@ def edit_server_properties(server_root: str, parent=None):
 def __getattr__(name):
     if name != 'ServerPropertiesDialog':
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
     class ServerPropertiesDialog(QObject):
         """Server properties controller with embedded Quick and standalone hosts."""
@@ -115,7 +115,7 @@ def __getattr__(name):
                 labels=dict(hint=t('改动保存前会先备份为 server.properties.bak；服务端运行时不允许直接改配置。'),
                             save=t('保存'), cancel=t('取消'), confirmSave=t('仍然保存')))
             if self._standalone:
-                self._surface = QuickSurface('ServerProperties.qml', properties, None)
+                self._surface = QuickWindow('ServerProperties.qml', properties)
                 self._surface.setWindowTitle(t('server.properties · 可视化编辑'))
                 self._surface.resize(760, 640)
                 self._surface.installEventFilter(self)

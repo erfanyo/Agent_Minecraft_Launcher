@@ -33,7 +33,10 @@ SettingsPage {
     AppTextField {
         Layout.fillWidth: true; text: page.keyText; echoMode: TextInput.Password; selectByMouse: true
         Accessible.name: labels.key
-        ToolTip.visible: hovered && page.provider === "mimo"; ToolTip.text: labels.mimoHint
+        AppToolTip {
+            visible: parent.hovered && page.provider === "mimo"
+            text: page.labels.mimoHint
+        }
         onTextEdited: { page.keyText = text; page.remoteModels = []; page.edited() }
     }
     Label { text: labels.model }
@@ -45,7 +48,7 @@ SettingsPage {
     ActionButton {
         colors: page.colors; enabled: !page.fetching
         text: page.fetching ? labels.fetching : labels.fetch
-        ToolTip.visible: hovered; ToolTip.text: labels.fetchHint
+        tipText: labels.fetchHint
         onClicked: page.fetch()
     }
     AppTextField {

@@ -7,7 +7,7 @@ from PySide6.QtTest import QTest
 from launcher_app.core.i18n import t
 from tests.unit.legacy_resource_browser import ResourceBrowser
 from launcher_app.ui.resource_center import ResourceCenter
-from launcher_app.ui.workspace.quick_surface import QuickSurface
+from launcher_app.ui.workspace.quick_window import QuickWindow
 
 
 def as_list(value):
@@ -16,14 +16,14 @@ def as_list(value):
 
 def test_resource_center_shell_home_store_share_scene_and_overlay_switches(qtbot, qapp, monkeypatch, request):
     center = ResourceCenter(auto_load_versions=False)
-    qtbot.addWidget(center)
+    request.addfinalizer(center.deleteLater)
     center.resize(1100, 760)
     center.show()
     QTest.qWait(250)
     monkeypatch.setattr(center, "_refresh_store", lambda: None)
     root = center.surface.rootObject()
     assert root is not None and root.property("objectName") == "resourceCenter"
-    assert isinstance(center.surface, QuickSurface)
+    assert isinstance(center.surface, QuickWindow)
     labels = center.menu.items()
     assert labels == [t(key) for key in ("HOME", "INSTANCES", "MODPACKS", "MODS", "SHADERS",
                                          "DATAPACKS", "RESOURCEPACKS", "FAVORITES",
@@ -98,7 +98,7 @@ def test_resource_center_shell_home_store_share_scene_and_overlay_switches(qtbot
 
 def test_resource_center_narrow_layout(qtbot, qapp, request):
     center = ResourceCenter(auto_load_versions=False)
-    qtbot.addWidget(center)
+    request.addfinalizer(center.deleteLater)
     center.resize(760, 600)
     center.show()
     QTest.qWait(220)
@@ -125,10 +125,10 @@ def test_resource_center_narrow_layout(qtbot, qapp, request):
     assert center.grab().save(str(folder / "narrow-home.png"))
 
 
-def test_resource_center_guide_targets_shared_download_page(qtbot, qapp):
+def test_resource_center_guide_targets_shared_download_page(qtbot, qapp, request):
     from launcher_app.ui.guide_overlay import GuideDriver
     center = ResourceCenter(auto_load_versions=False)
-    qtbot.addWidget(center)
+    request.addfinalizer(center.deleteLater)
     center.resource_center = center
     center.resize(1000, 700)
     center.show()
@@ -148,9 +148,9 @@ def test_resource_center_guide_targets_shared_download_page(qtbot, qapp):
     assert loader_rect.width() > 0 and loader_rect.height() > 0
 
 
-def test_resource_center_shared_browser_search_results(qtbot, qapp):
+def test_resource_center_shared_browser_search_results(qtbot, qapp, request):
     center = ResourceCenter(auto_load_versions=False)
-    qtbot.addWidget(center)
+    request.addfinalizer(center.deleteLater)
     center.resize(1000, 700)
     center.show()
     browser = center.browsers["mod"]

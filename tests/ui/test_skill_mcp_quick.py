@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from PySide6.QtCore import QObject, Qt
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
 
 from launcher_app.extensions.skill_manager import SkillManagerDialog
 
@@ -122,7 +123,7 @@ def test_embedded_skill_mcp_narrow_layout_and_shared_controller(qtbot, qapp, req
     from launcher_app.extensions.skill_manager import SkillPanelController
 
     view = ChatView()
-    qtbot.addWidget(view)
+    request.addfinalizer(lambda s=view: (s.close(), s.deleteLater(), QApplication.processEvents()))
     view.resize(300, 560)
     view.show()
     QTest.qWait(120)
@@ -164,11 +165,11 @@ def test_embedded_skill_mcp_narrow_layout_and_shared_controller(qtbot, qapp, req
     assert dismissed == [True]
 
 
-def test_hidden_skills_page_does_not_steal_escape(qtbot, qapp):
+def test_hidden_skills_page_does_not_steal_escape(qtbot, qapp, request):
     from launcher_app.ai.chat_view import ChatView
 
     view = ChatView()
-    qtbot.addWidget(view)
+    request.addfinalizer(lambda s=view: (s.close(), s.deleteLater(), QApplication.processEvents()))
     view.resize(300, 560)
     view.show()
     QTest.qWait(120)

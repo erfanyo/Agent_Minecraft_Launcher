@@ -151,8 +151,8 @@ Item {
                 text: root.labels.relief
                 visible: root.reliefVisible
                 enabled: root.controlsEnabled
-                ToolTip.text: root.reliefHint
-                ToolTip.visible: hovered && !!root.reliefHint
+                tipText: root.reliefHint
+                tipEnabled: root.reliefHint.length > 0
                 onClicked: root.actionRequested("relief")
             }
             ActionButton {

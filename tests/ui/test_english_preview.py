@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from PySide6.QtGui import QPalette
+from PySide6.QtGui import QColor
 from PySide6.QtQuick import QQuickItem
 from launcher_app.core import i18n
 from launcher_app.ui.ui_style import refresh_theme
@@ -27,16 +27,16 @@ def test_english_settings_preview(qtbot, monkeypatch, request, theme, page):
         with patch.object(SettingsCenter, '_refresh_java_list'), \
              patch('launcher_app.extensions.plugin_manager.discover_plugins_meta', return_value={}):
             center = SettingsCenter({'language': 'en'})
-        qtbot.addWidget(center)
+        request.addfinalizer(center.deleteLater)
         center.resize(1080, 760)
         labels = center.shell.menu.items()
         index = labels.index(page)
         center.shell.switch_to(index)
         center.show()
         qtbot.wait(30)
-        palette = center.palette()
-        text_lightness = palette.color(QPalette.ColorRole.WindowText).lightness()
-        background_lightness = palette.color(QPalette.ColorRole.Window).lightness()
+        colors = center.surface.rootObject().property('colors')
+        text_lightness = QColor(colors['text']).lightness()
+        background_lightness = QColor(colors['bg1']).lightness()
         assert (text_lightness > background_lightness) == (theme == 'dark')
         if page == 'Game':
             assert any(item.property('text') == 'Memory allocation' for item in center.game_page.rootObject().findChildren(QQuickItem))

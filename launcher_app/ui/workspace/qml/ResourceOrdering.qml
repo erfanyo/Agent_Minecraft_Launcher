@@ -20,7 +20,7 @@ RowLayout {
         palette.buttonText: filters.colors.text
         palette.button: filters.colors.bg1
         palette.base: filters.colors.bg1
-        palette.window: filters.colors.bg1
+        palette.window: filters.colors.content_panel
         palette.windowText: filters.colors.text
         textRole: "label"
         Layout.fillWidth: true

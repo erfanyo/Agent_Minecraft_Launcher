@@ -417,11 +417,11 @@ def test_instance_maintenance_uses_inline_confirm(qtbot):
     task_cls.return_value.start.assert_called_once()
 
 
-def test_instance_details_maintenance_confirm_row(qtbot):
+def test_instance_details_maintenance_confirm_row(qtbot, request):
     from PySide6.QtCore import QObject
     from launcher_app.ui.instance_manager import InstanceManagerDialog
     manager=InstanceManagerDialog()
-    qtbot.addWidget(manager)
+    request.addfinalizer(manager.deleteLater)
     manager.show();qtbot.wait(100)
     root=manager.rootObject()
     confirm=root.findChild(QObject,'instanceMaintenanceConfirm')

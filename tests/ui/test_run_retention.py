@@ -7,9 +7,9 @@ from PySide6.QtWidgets import QSpinBox
 from launcher_app.ai.preferences_form import AISettingsForm
 
 
-def test_settings_values_and_manual_cleanup(qtbot, tmp_path):
+def test_settings_values_and_manual_cleanup(qtbot, tmp_path, request):
     form = AISettingsForm({})
-    qtbot.addWidget(form)
+    request.addfinalizer(form.deleteLater)
     root = form.rootObject()
     assert form.findChildren(QSpinBox) == []
     assert {key: form.values()[key] for key in (

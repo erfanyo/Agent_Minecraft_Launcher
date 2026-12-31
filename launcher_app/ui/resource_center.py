@@ -1502,11 +1502,30 @@ class _QmlItemProxy:
         return QRect(0, 0, int(self._item.property("width") or 0),
                      int(self._item.property("height") or 0))
 
+    def geometry(self):
+        from PySide6.QtCore import QRect
+        return QRect(int(self._item.property("x") or 0), int(self._item.property("y") or 0),
+                     int(self._item.property("width") or 0), int(self._item.property("height") or 0))
+
     def mapToGlobal(self, point):
         if self._host is not None and hasattr(self._host, "mapToGlobal"):
             return self._host.mapToGlobal(self._host.rect().center())
         from PySide6.QtCore import QPoint
         return QPoint(0, 0)
+
+    def isHidden(self):
+        return not self.isVisible()
+
+    def setToolTip(self, text):
+        self._item.setProperty("tip", str(text))
+
+    def mapTo(self, widget, point):
+        if self._host is not None and hasattr(self._host, "mapTo"):
+            return self._host.mapTo(widget, point)
+        return point
+
+    def parentWidget(self):
+        return getattr(self, "_parent_proxy", None)
 
 
 class _QmlResultList(QObject):
@@ -2469,9 +2488,9 @@ def __getattr__(name):
     # Legacy QQuickWidget wrappers; production uses ResourceCenterScene.
     if name not in ("PopupCard", "ResourceCenter"):
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class PopupCard(QuickSurface):
+    class PopupCard(QuickWindow):
         """Native popup positioning with a single Qt Quick target list and backdrop."""
         closed = Signal()
 
@@ -2494,11 +2513,11 @@ def __getattr__(name):
             layer.setSize(self.size().toSizeF())
             layer.update()
 
-        def hideEvent(self, event):
-            super().hideEvent(event)
+        def closeEvent(self, event):
             self.closed.emit()
+            super().closeEvent(event)
 
-    class ResourceCenter(ResourceCenterController, QuickSurface):
+    class ResourceCenter(ResourceCenterController, QuickWindow):
         """下载新资源:左侧可折叠菜单 + 右侧分类面板(首页/实例/Mod/光影/数据包/资源包)。"""
 
         def __init__(self, parent=None, *, auto_load_versions: bool = True):

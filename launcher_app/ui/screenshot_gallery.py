@@ -86,10 +86,10 @@ class ScreenshotGalleryController(QObject):
 def __getattr__(name):
     if name != 'ScreenshotGallery':
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class ScreenshotGallery(QuickSurface):
-        """Standalone QuickSurface wrapper; keeps the legacy widget page API."""
+    class ScreenshotGallery(QuickWindow):
+        """Standalone Qt Quick wrapper; keeps the legacy page API."""
 
         def __init__(self, instance_dir, game_dir, always_isolated=False):
             super().__init__("Screenshots.qml", screenshot_gallery_properties())

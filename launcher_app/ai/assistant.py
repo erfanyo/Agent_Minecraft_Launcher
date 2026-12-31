@@ -1834,6 +1834,10 @@ class AIChatController:
             dismiss(False)
         plain = self.settings.get('ai_response_style', 'plain') == 'plain'
         container = self.widget()
+        if not hasattr(container, "rootObject"):
+            # A QQuickView hosted through QWidget.createWindowContainer leaves
+            # widget() as a plain QWidget; the Quick scene lives in _container.
+            container = getattr(self, "_container", None) or container
         workspace = container.rootObject()
         workspace.showConfirmation(preview, {
             "heading": t("AI 想执行这一步，请确认：") if plain else t("确认 AI 操作："),

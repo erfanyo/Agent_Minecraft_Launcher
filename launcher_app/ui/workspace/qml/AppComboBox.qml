@@ -11,6 +11,27 @@ ComboBox {
     hoverEnabled: true
     readonly property bool arrowTarget: true
     readonly property bool arrowPopupOpen: popup.visible
+    // 主题色默认取最近的带 colors 祖先(各 QML 页根),实例显式 palette 仍可覆盖。
+    // 不写死这套默认时,未设 palette 的页面会落回系统色板(深色系统下弹层黑底白字)。
+    readonly property var _themeColors: {
+        var item = control.parent;
+        while (item !== null) {
+            if (item.colors !== undefined && item.colors !== null) return item.colors;
+            item = item.parent;
+        }
+        return null;
+    }
+    palette.text: _themeColors ? _themeColors.text : "#1f2430"
+    palette.buttonText: _themeColors ? _themeColors.text : "#1f2430"
+    palette.windowText: _themeColors ? _themeColors.text : "#1f2430"
+    palette.window: _themeColors ? _themeColors.content_panel : "#ffffff"
+    palette.base: _themeColors ? _themeColors.bg1 : "#ffffff"
+    palette.button: _themeColors ? _themeColors.btn_bg : "#f4f6fa"
+    palette.highlight: _themeColors ? _themeColors.accent : "#3B8EEA"
+    palette.highlightedText: "#ffffff"
+    palette.dark: _themeColors ? _themeColors.muted : "#626a78"
+    palette.toolTipBase: _themeColors ? _themeColors.content_panel : "#ffffff"
+    palette.toolTipText: _themeColors ? _themeColors.text : "#1f2430"
     Keys.priority: Keys.BeforeItem
     Keys.onReturnPressed: event => {
         if (!popup.visible) {
@@ -32,10 +53,10 @@ ComboBox {
         required property var model
         required property int index
         width: ListView.view.width
-        implicitHeight: 30
+        implicitHeight: 34
         padding: 0
-        leftPadding: 10
-        rightPadding: 10
+        leftPadding: 12
+        rightPadding: 12
         font.pixelSize: 14
         font.weight: control.currentIndex === index ? Font.DemiBold : Font.Normal
         text: model[control.textRole]
@@ -48,9 +69,9 @@ ComboBox {
             anchors.rightMargin: 3
             anchors.topMargin: 1
             anchors.bottomMargin: 1
-            radius: 7
-            color: option.highlighted ? Qt.alpha(control.palette.highlight, 0.18)
-                   : option.hovered ? Qt.alpha(control.palette.highlight, 0.10) : "transparent"
+            radius: 6
+            color: option.highlighted || option.hovered
+                   ? Qt.alpha(control.palette.highlight, 0.14) : "transparent"
         }
     }
 
@@ -82,8 +103,10 @@ ComboBox {
                          control.Window.height - topMargin - bottomMargin)
         topMargin: 4
         bottomMargin: 4
-        topPadding: 4
-        bottomPadding: 4
+        leftPadding: 6
+        rightPadding: 6
+        topPadding: 6
+        bottomPadding: 6
         transformOrigin: Item.Top
         font: control.font
         palette: control.palette
@@ -99,10 +122,12 @@ ComboBox {
         }
 
         background: Rectangle {
-            radius: 12
-            color: Qt.alpha(control.palette.window, 0.96)
+            // 与登录信息卡菜单同一弹层标准:content_panel 底 + panel_border 边 + 圆角。
+            radius: 9
+            color: control.palette.window
             border.width: 1
-            border.color: Qt.alpha(control.palette.text, 0.22)
+            border.color: control._themeColors ? control._themeColors.panel_border
+                                               : Qt.alpha(control.palette.text, 0.22)
         }
 
         enter: Transition {

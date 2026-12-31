@@ -67,7 +67,7 @@ Rectangle {
             }
             palette.text: bar.colors.text
             palette.buttonText: bar.colors.text
-            palette.window: bar.colors.bg1
+            palette.window: bar.colors.content_panel
             palette.windowText: bar.colors.text
             palette.base: bar.colors.bg1
             background: Rectangle {

@@ -29,8 +29,10 @@ RowLayout {
         icon.height: 18
         icon.color: enabled ? bar.colors.text : bar.colors.muted
         palette.buttonText: enabled ? bar.colors.text : bar.colors.muted
-        ToolTip.visible: hovered && iconOnly
-        ToolTip.text: text
+        AppToolTip {
+            visible: parent.hovered && parent.iconOnly
+            text: parent.text
+        }
         focusPolicy: Qt.StrongFocus
         background: Rectangle {
             radius: 6

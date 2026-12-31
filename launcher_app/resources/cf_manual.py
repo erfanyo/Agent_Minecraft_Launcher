@@ -83,7 +83,7 @@ class MissingFilesController(QObject):
     def __init__(self, parent, report_path, missing, retry=None, tabs=None):
         super().__init__()
         from launcher_app.core.i18n import t
-        from launcher_app.ui.workspace.quick_surface import QuickSurface
+        from launcher_app.ui.workspace.quick_window import QuickWindow
         self._owner_context = parent
         self._tabs = tabs
         self._standalone = tabs is None
@@ -100,7 +100,7 @@ class MissingFilesController(QObject):
                         all=t('打开全部缺失文件的官方页面'), folder=t('选择下载文件夹'),
                         check=t('检查并接收下载文件'), finish=t('已补齐，继续安装')))
         if self._standalone:
-            self._surface = QuickSurface('MissingFiles.qml', properties, None)
+            self._surface = QuickWindow('MissingFiles.qml', properties)
             self._surface.setWindowTitle(t('补齐 CurseForge 文件'))
             self._surface.resize(720, 460)
             self._surface.installEventFilter(self)

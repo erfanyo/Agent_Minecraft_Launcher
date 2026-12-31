@@ -12,15 +12,16 @@ def labels():
 
 
 def editor(value="", instance=False):
+    from launcher_app.ui.jvm_options_editor import JvmOptionsEditor
     return JvmOptionsEditor(value, instance)
 
 
 def __getattr__(name):
     if name != 'JvmOptionsEditor':
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class JvmOptionsEditor(QuickSurface):
+    class JvmOptionsEditor(QuickWindow):
         def __init__(self, value="", instance=False, parent=None):
             super().__init__("JvmOptions.qml", {"labels": labels(), "jvmArguments": value or "",
                              "instance": instance, "inherited": value is None}, parent)

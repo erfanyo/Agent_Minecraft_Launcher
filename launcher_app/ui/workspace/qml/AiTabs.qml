@@ -83,8 +83,10 @@ Item {
                     enabled: bar.floating || bar.dockDragEnabled
                     preventStealing: true
                     cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
-                    ToolTip.text: bar.dragTip
-                    ToolTip.visible: bar.floating && containsMouse && bar.dragTip.length > 0
+                    AppToolTip {
+                        visible: bar.floating && parent.containsMouse && bar.dragTip.length > 0
+                        text: bar.dragTip
+                    }
                     onPressed: mouse => {
                         bar.touchDrag = mouse.source !== 0
                         bar.dragStarted(mapToGlobal(mouse.x, mouse.y))
@@ -126,8 +128,7 @@ Item {
                 objectName: "skills"
                 text: bar.labels.skills
                 selected: bar.current === 3
-                ToolTip.text: bar.labels.skillsTip
-                ToolTip.visible: hovered
+                tipText: bar.labels.skillsTip
             }
             Item { Layout.fillWidth: true }
         }

@@ -9,13 +9,13 @@ from PySide6.QtWidgets import QStackedWidget, QWidget
 from launcher_app.extensions.qml_page import QmlPage, QmlPageBuilder
 from launcher_app.ui import online_center as online
 from launcher_app.ui.online_center import OnlineCenter
-from launcher_app.ui.workspace.quick_surface import QuickSurface
+from launcher_app.ui.workspace.quick_window import QuickWindow
 
 
-def make_center(qtbot, pages=None):
+def make_center(qtbot, request, pages=None):
     with patch("launcher_app.extensions.plugin_manager.CENTER_PAGES", {"online": list(pages or [])}):
         center = OnlineCenter()
-    qtbot.addWidget(center)
+    request.addfinalizer(center.deleteLater)
     return center
 
 
@@ -27,13 +27,13 @@ def visible_pages(center):
 
 def test_online_center_is_one_shared_quick_scene_and_wizard(qtbot, qapp, monkeypatch, request):
     monkeypatch.setattr(online, "_lan_tools", lambda: None)
-    center = make_center(qtbot)
+    center = make_center(qtbot, request)
     center.resize(1080, 760)
     center.show()
     QTest.qWait(180)
     root = center.surface.rootObject()
     assert root is not None and root.property("objectName") == "onlineCenter"
-    assert isinstance(center, QuickSurface)
+    assert isinstance(center, QuickWindow)
     assert center.findChildren(QStackedWidget) == []
     labels = center.shell.menu.items()
     for label in (online.t("HOME"), online.t("RECOMMEND"), online.t("TUTORIALS")):
@@ -110,7 +110,7 @@ def test_online_center_qml_plugin_page(qtbot, qapp, request):
     pages = [
         ("third_party", "qmlpage", "QML 页面", QmlPageBuilder(plugin)),
     ]
-    center = make_center(qtbot, pages)
+    center = make_center(qtbot, request, pages)
     center.resize(1000, 700)
     center.show()
     QTest.qWait(220)
@@ -132,7 +132,7 @@ def test_online_center_qml_plugin_page(qtbot, qapp, request):
 
 
 def test_online_center_narrow_layout(qtbot, qapp, request):
-    center = make_center(qtbot)
+    center = make_center(qtbot, request)
     center.resize(700, 560)
     center.show()
     QTest.qWait(180)

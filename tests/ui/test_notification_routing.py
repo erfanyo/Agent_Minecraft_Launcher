@@ -33,20 +33,19 @@ def test_task_warning_marks_failure(hub):
     assert hub.ball._failed
 
 
-def test_validation_stays_next_to_input(hub, qtbot):
-    edit = QLineEdit(hub.parent())
-    edit.setGeometry(100, 100, 250, 30)
-    edit.show()
-    prompt = inline_notice(hub.parent(), '名称不可用', '请输入另一个名称。', anchor=edit)
-    assert prompt.parentWidget() is hub.parent()
-    assert prompt.isVisible()
+def test_validation_stays_next_to_input(hub):
+    root = hub.parent().rootObject()
+    prompt = inline_notice(hub.parent(), '名称不可用', '请输入另一个名称。')
+    assert prompt is None
+    assert root.property("noticeVisible") is True
+    assert root.property("noticeText") == '请输入另一个名称。'
     assert hub.tasks == {} and hub.tabs.count() == 0
-    assert hub.parent().rect().contains(prompt.geometry())
 
 
 def test_immediate_confirmation_does_not_enter_task_queue(hub):
     def answer():
-        prompt = hub.parent().findChild(type(hub.parent()), 'local_action_confirmation')
+        from PySide6.QtCore import QObject
+        prompt = hub.parent().findChild(QObject, 'local_action_confirmation')
         assert prompt is not None
         prompt.rootObject().choose(0)
     QTimer.singleShot(0, answer)
@@ -95,13 +94,12 @@ def test_quick_modal_result(qtbot, method):
     assert result == (button.Yes if method == "accept" else button.No)
     assert selected == ({"reject": [1], "accept": [0]}.get(method, []))
 
-def test_local_escape_and_owner_hide_cancel(hub, qtbot):
-    from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QWidget
+def test_local_escape_and_owner_hide_cancel(hub):
+    from PySide6.QtCore import QObject
     owner = hub.parent()
     def escape():
-        card = owner.findChild(QWidget, "local_action_confirmation")
-        qtbot.keyClick(card, Qt.Key_Escape)
+        card = owner.findChild(QObject, "local_action_confirmation")
+        card.rootObject().dismiss.emit()
     QTimer.singleShot(0, escape)
     assert action_question(owner, "删除", "继续？") == QMessageBox.No
     QTimer.singleShot(0, owner.hide)

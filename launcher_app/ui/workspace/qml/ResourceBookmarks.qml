@@ -22,26 +22,26 @@ RowLayout {
         destinations = others
         menu.popup()
     }
-    Menu {
+    AppMenu {
         id: menu
         popupType: Popup.Window
-        MenuItem { text: bar.labels.remove; onTriggered: bar.manage("remove","") }
-        Menu {
+        AppMenuItem { text: bar.labels.remove; onTriggered: bar.manage("remove","") }
+        AppMenu {
             id: removeVersionMenu
             title: bar.labels.removeVersion
             Instantiator {
                 model: bar.versions
-                MenuItem { required property string modelData; text: modelData; onTriggered: bar.manage("version",modelData) }
+                AppMenuItem { required property string modelData; text: modelData; onTriggered: bar.manage("version",modelData) }
                 onObjectAdded: (index, item) => removeVersionMenu.insertItem(index,item)
                 onObjectRemoved: (index, item) => removeVersionMenu.removeItem(item)
             }
         }
-        Menu {
+        AppMenu {
             id: copyMenu
             title: bar.labels.copy
             Instantiator {
                 model: bar.destinations
-                MenuItem { required property string modelData; text: modelData; onTriggered: bar.manage("copy",modelData) }
+                AppMenuItem { required property string modelData; text: modelData; onTriggered: bar.manage("copy",modelData) }
                 onObjectAdded: (index, item) => copyMenu.insertItem(index,item)
                 onObjectRemoved: (index, item) => copyMenu.removeItem(item)
             }
@@ -56,6 +56,21 @@ RowLayout {
         id: prompt
         popupType: Popup.Window
         focus: true
+        palette.window: bar.colors.content_panel
+        palette.windowText: bar.colors.text
+        palette.text: bar.colors.text
+        palette.buttonText: bar.colors.text
+        palette.button: bar.colors.btn_bg
+        palette.base: bar.colors.bg1
+        palette.highlight: bar.colors.accent
+        palette.highlightedText: "#ffffff"
+        palette.dark: bar.colors.muted
+        background: Rectangle {
+            color: bar.colors.content_panel
+            border.color: bar.colors.panel_border
+            border.width: 1
+            radius: 9
+        }
         RowLayout {
             AppTextField { id: name; placeholderText: bar.labels.name; onAccepted: { bar.addFolder(text); prompt.close() } }
             ActionButton { colors: bar.colors; text: bar.labels.add; onClicked: { bar.addFolder(name.text); prompt.close() } }

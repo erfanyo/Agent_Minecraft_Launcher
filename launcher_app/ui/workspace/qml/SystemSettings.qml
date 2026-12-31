@@ -43,8 +43,7 @@ SettingsPage {
     Command {
         text: page.restored ? labels.restored : labels.reset
         command: "reset"
-        ToolTip.visible: hovered
-        ToolTip.text: labels.resetHint
+        tipText: labels.resetHint
     }
     Heading { text: labels.cache }
     Help { text: labels.cacheHint }

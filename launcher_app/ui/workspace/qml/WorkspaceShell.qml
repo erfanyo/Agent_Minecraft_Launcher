@@ -7,6 +7,7 @@ Item {
     required property var colors
     property int activeIndex: -1
     property var pageItems: []
+    property var sidePageItems: []
     property bool sidePanelVisible: false
     property int sidePanelWidth: 360
     property string dropOverlayText: ""
@@ -364,6 +365,7 @@ Item {
             return null
         }
         item.anchors.fill = sidePanel
+        sidePageItems.push(item)
         return item
     }
 
@@ -373,13 +375,17 @@ Item {
     }
 
     function syncPageColors() {
-        for (const item of pageItems) {
+        for (const item of pageItems.concat(sidePageItems)) {
             if (!item) continue
             try {
                 if (item.colors !== undefined) item.colors = shell.colors
             } catch (error) {
                 // A page may opt out of the shared palette property.
             }
+        }
+        const title = titleLoader.item
+        if (title && title.colors !== undefined) {
+            try { title.colors = shell.colors } catch (error) {}
         }
     }
 

@@ -376,9 +376,9 @@ def __getattr__(name):
     # Legacy QQuickWidget details wrapper; production uses ServerDetailsScene.
     if name != "ServerDetailsView":
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class ServerDetailsView(ServerDetailsController, QuickSurface):
+    class ServerDetailsView(ServerDetailsController, QuickWindow):
         """可嵌入主窗口的服务端详情视图(非模态,支持 set_server 复用)。"""
 
         def __init__(self, parent=None):

@@ -25,9 +25,11 @@ Row {
         Accessible.name: text
         Accessible.description: hint
         HoverHandler { id: hover }
-        ToolTip.visible: hover.hovered
-        ToolTip.delay: 500
-        ToolTip.text: hint
+        AppToolTip {
+            visible: hover.hovered && parent.hint.length > 0
+            delay: 500
+            text: parent.hint
+        }
     }
     Status { text: root.gameText; hint: root.gameHint; running: root.gameActive }
     Status { text: root.serverText; hint: root.serverHint; running: root.serverActive }

@@ -45,8 +45,14 @@ def theme():
 def refresh_surfaces():
     colors = theme()
     for surface in tuple(_surfaces):
-        if surface.rootObject():
-            surface.rootObject().setProperty("colors", colors)
+        try:
+            root = surface.rootObject()
+        except RuntimeError:
+            # The underlying C++ surface is already gone; drop it from the set.
+            _surfaces.discard(surface)
+            continue
+        if root is not None:
+            root.setProperty("colors", colors)
 
 
 def register_surface(surface):

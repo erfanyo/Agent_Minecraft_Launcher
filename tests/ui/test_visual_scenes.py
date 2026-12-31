@@ -21,7 +21,11 @@ def test_visual_scene(hub, qtbot, request, theme, scene):
     hub.update_task(second, message='第 2 轮测试，已停用 1 个客户端 Mod。')
     if scene == 'inline-validation':
         from launcher_app.ui.ui_notifications import inline_notice
-        target = inline_notice(hub.parent(), '名称不可用', '请输入另一个实例名称。')
+        inline_notice(hub.parent(), '名称不可用', '请输入另一个实例名称。')
+        root = hub.parent().rootObject()
+        assert root.property("noticeVisible") is True
+        assert '请输入另一个实例名称。' in str(root.property("noticeText"))
+        target = hub.parent()
     elif scene == 'confirmation':
         hub.request_confirmation(second, '服务端准备完成', '文件已准备好。现在开始隔离启动测试吗？',
                                  [('开始测试', True), ('直接打包', False)], lambda _: None)

@@ -1,7 +1,7 @@
 """The shared detail tab follows the selected client or server instance."""
 import unittest
 
-from PySide6.QtWidgets import QApplication, QTabWidget, QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 
 _app = QApplication.instance() or QApplication([])
 
@@ -35,6 +35,31 @@ class _Home:
         return self.server
 
 
+class _TabHost:
+    """Minimal tab interface stub (currentWidget/setCurrentWidget) for the details logic.
+
+    Production main_tabs is ShellPageHost (QML scene pages only); this unit test
+    exercises the switching logic, so a faithful tab-interface stub suffices and
+    avoids the legacy QTabWidget+QQuickWidget embedding.
+    """
+
+    def __init__(self):
+        self._pages = []
+        self._current = None
+
+    def addTab(self, page, label):
+        self._pages.append(page)
+        if self._current is None:
+            self._current = page
+
+    def currentWidget(self):
+        return self._current
+
+    def setCurrentWidget(self, page):
+        if page in self._pages:
+            self._current = page
+
+
 class _Host:
     _leave_mode_for_details = MainWindow._leave_mode_for_details
     _sync_details_tab = MainWindow._sync_details_tab
@@ -42,10 +67,10 @@ class _Host:
     _show_server_details = MainWindow._show_server_details
 
     def __init__(self):
-        self.main_tabs = QTabWidget()
+        self.main_tabs = _TabHost()
         self.main_tabs.addTab(QWidget(), t("MY_INSTANCES"))
-        from launcher_app.ui.workspace.quick_surface import QuickSurface
-        self.details_placeholder = QuickSurface("DetailsEmpty.qml", {})
+        from launcher_app.ui.workspace.quick_window import QuickWindow
+        self.details_placeholder = QuickWindow("DetailsEmpty.qml", {})
         self.instance_details = _Content()
         self.server_details = _Content()
         self.detail_pages = (self.instance_details, self.server_details, self.details_placeholder)
@@ -54,7 +79,8 @@ class _Host:
         self.home_panel = _Home()
 
     def close(self):
-        self.main_tabs.deleteLater()
+        self.details_placeholder.close()
+        self.details_placeholder.deleteLater()
         QApplication.processEvents()
 
 

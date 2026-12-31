@@ -13,7 +13,7 @@ from launcher_app.features import kubejs_tools
 from launcher_app.ui import instance_manager as im
 from launcher_app.ui import pack_folder_ui
 from launcher_app.ui.instance_manager import InstanceManagerDialog
-from launcher_app.ui.workspace.quick_surface import QuickSurface
+from launcher_app.ui.workspace.quick_window import QuickWindow
 from PySide6.QtWidgets import QMessageBox
 
 
@@ -56,13 +56,13 @@ def test_instance_details_is_one_shared_quick_scene(qtbot, qapp, tmp_path, monke
                         lambda predicate: [])
     record = make_instance(tmp_path, "demo", memory=3)
     manager = InstanceManagerDialog(record, str(tmp_path))
-    qtbot.addWidget(manager)
+    request.addfinalizer(manager.deleteLater)
     manager.resize(1080, 760)
     manager.show()
     QTest.qWait(220)
     root = manager.surface.rootObject()
     assert root is not None and root.property("objectName") == "instanceDetails"
-    assert isinstance(manager, QuickSurface)
+    assert isinstance(manager, QuickWindow)
     assert manager.findChildren(QStackedWidget) == []
     labels = manager.shell.menu.items()
     for expected in ("概览", "设置", "修改", "导出", "Mod", "数据包", "光影包", "资源包",
@@ -166,7 +166,7 @@ def test_instance_details_plugin_pages_use_scene(qtbot, qapp, tmp_path, monkeypa
 
     monkeypatch.setattr(im, "_plugin_instance_sections", sections)
     manager = InstanceManagerDialog(record, str(tmp_path))
-    qtbot.addWidget(manager)
+    request.addfinalizer(manager.deleteLater)
     manager.resize(1000, 700)
     manager.show()
     QTest.qWait(220)
@@ -209,7 +209,7 @@ def test_instance_details_switch_and_narrow_layout(qtbot, qapp, tmp_path, monkey
     first = make_instance(tmp_path, "first", memory=3)
     second = make_instance(tmp_path, "second", memory=7)
     manager = InstanceManagerDialog(first, str(tmp_path))
-    qtbot.addWidget(manager)
+    request.addfinalizer(manager.deleteLater)
     manager.resize(700, 560)
     manager.show()
     QTest.qWait(200)
@@ -263,7 +263,7 @@ def test_instance_details_pack_folder_page_is_shared(qtbot, qapp, tmp_path, monk
     monkeypatch.setattr(im, "_plugin_instance_sections", sections)
     monkeypatch.setattr(pack_folder_ui, "action_question", lambda *args, **kwargs: QMessageBox.Yes)
     manager = InstanceManagerDialog(record, str(tmp_path))
-    qtbot.addWidget(manager)
+    request.addfinalizer(manager.deleteLater)
     manager.resize(1000, 700)
     manager.show()
     QTest.qWait(220)

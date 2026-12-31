@@ -439,9 +439,9 @@ class SkinStudioScene(SkinStudioController, QObject):
 def __getattr__(name):
     if name != 'SkinStudio':
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class SkinStudio(SkinStudioController, QuickSurface):
+    class SkinStudio(SkinStudioController, QuickWindow):
         backRequested=Signal()
         completed=Signal(str,object,str)
         def __init__(self,launcher):

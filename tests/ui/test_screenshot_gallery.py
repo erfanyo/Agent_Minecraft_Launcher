@@ -6,7 +6,7 @@ from PySide6.QtCore import QObject, Qt, QUrl
 from launcher_app.ui.instance_manager import InstanceManagerDialog
 
 
-def test_gallery_follows_instance_and_launch_directory(qtbot, tmp_path, monkeypatch):
+def test_gallery_follows_instance_and_launch_directory(qtbot, tmp_path, monkeypatch, request):
     from launcher_app.ui import screenshot_gallery
     settings = {"version_isolation": True}
     monkeypatch.setattr(screenshot_gallery, "load_settings", lambda: settings)
@@ -18,7 +18,7 @@ def test_gallery_follows_instance_and_launch_directory(qtbot, tmp_path, monkeypa
         assert image.save(str(target / (name + ".png")))
     from launcher_app.core.i18n import t
     window = InstanceManagerDialog()
-    qtbot.addWidget(window)
+    request.addfinalizer(window.deleteLater)
     window.resize(860, 560)
     window.show()
     def open_gallery(identity):

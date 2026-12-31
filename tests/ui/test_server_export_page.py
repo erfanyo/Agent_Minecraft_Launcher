@@ -71,7 +71,6 @@ def test_standalone_quick_surface_still_closes(tmp_path, qtbot):
     source.mkdir()
     dialog = ServerPackBuilderDialog(instance_id='独立实例', instance_dir=str(source),
         game_dir=str(tmp_path / 'game'), minecraft='1.21.1', loader='fabric', loader_version='0.19.5')
-    qtbot.addWidget(dialog._surface)
     dialog.show()
     assert dialog.isVisible()
     with qtbot.waitSignal(dialog.finished, timeout=1000):
@@ -79,12 +78,12 @@ def test_standalone_quick_surface_still_closes(tmp_path, qtbot):
     assert not dialog.isVisible()
 
 
-def test_standalone_prepare_uses_inline_choice(tmp_path, qtbot, monkeypatch):
+def test_standalone_prepare_uses_inline_choice(tmp_path, qtbot, monkeypatch, request):
     source = tmp_path / 'instance'
     source.mkdir()
     dialog = ServerPackBuilderDialog(instance_id='独立实例', instance_dir=str(source),
         game_dir=str(tmp_path / 'game'), minecraft='1.21.1', loader='fabric', loader_version='0.19.5')
-    qtbot.addWidget(dialog._surface)
+    request.addfinalizer(dialog._surface.deleteLater)
     calls = []
     monkeypatch.setattr(dialog, '_import_for_test', calls.append)
     monkeypatch.setattr(dialog, '_package_prepared', lambda result, summary: calls.append('package'))

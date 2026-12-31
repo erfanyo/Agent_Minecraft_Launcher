@@ -9,17 +9,23 @@ from launcher_app.features import mcp_server
 from plugins import craftloom
 
 
-def test_external_plugin_cannot_register_a_widget_factory(monkeypatch):
+def test_external_plugin_widget_factory_uses_legacy_window(monkeypatch):
     def register(api):
         api.register_tool("demo", "demo", {"type": "object"}, lambda args: "")
         api.register_main_tab("legacy", lambda: None)
 
     module = SimpleNamespace(PLUGIN_API_VERSION=1, register=register)
     monkeypatch.setattr(pm, "_load_plugin_module", lambda path: module)
-    assert not pm.load_plugin("legacy", "unused", set(), {"third_party_plugins_enabled": True})
-    assert "legacy__demo" not in pm.TOOLS
-    assert "legacy__demo" not in pm.TOOL_POLICIES
-    assert "api.qml_page" in pm.LOAD_REPORTS["legacy"]["message"]
+    try:
+        assert pm.load_plugin("legacy", "unused", set(), {"third_party_plugins_enabled": True})
+        from launcher_app.extensions.qml_page import LegacyWidgetPage
+        label, build = pm.MAIN_TABS[-1]
+        assert label == "legacy"
+        assert isinstance(build.__self__, LegacyWidgetPage)
+    finally:
+        pm.MAIN_TABS[:] = [(l, b) for l, b in pm.MAIN_TABS if l != "legacy"]
+        pm.TOOLS.pop("legacy__demo", None)
+        pm.TOOL_POLICIES.pop("legacy__demo", None)
 
 
 @pytest.mark.parametrize("module", [craftloom, mcp_server])

@@ -9,11 +9,11 @@ from launcher_app.ui import version_home
 
 
 @pytest.fixture
-def account(qtbot, monkeypatch):
+def account(qtbot, monkeypatch, request):
     settings = {"username": "LocalPlayer", "login_method": "offline", "microsoft_login": False}
     monkeypatch.setattr(version_home, "load_settings", lambda: settings)
     card = version_home.LoginCard()
-    qtbot.addWidget(card)
+    request.addfinalizer(card.deleteLater)
     card.resize(300, 185)
     card.show()
     return card

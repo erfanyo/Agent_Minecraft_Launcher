@@ -35,7 +35,7 @@ Rectangle {
             onActivated: index => page.providerSelected(index)
             palette.text: page.colors.text
             palette.buttonText: page.colors.text
-            palette.window: page.colors.bg1
+            palette.window: page.colors.content_panel
             palette.windowText: page.colors.text
             palette.base: page.colors.bg1
             palette.button: page.colors.bg1

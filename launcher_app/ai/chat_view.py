@@ -493,5 +493,14 @@ def __getattr__(name):
             messages.setParent(self)
             self.form = self.rootObject().findChild(QObject, "transcript")
             self.tools = self.rootObject().findChild(QObject, "transcriptTools")
+
+        def hasFocus(self):
+            # QQuickView hosts don't expose QWidget's hasFocus(); mirror ChatScene
+            # by reporting whether the QML scene currently holds active focus.
+            root = self.rootObject()
+            method = getattr(root, "hasActiveFocus", None)
+            if callable(method):
+                return bool(method())
+            return bool(root.property("activeFocus"))
     globals()["ChatView"] = ChatView
     return ChatView

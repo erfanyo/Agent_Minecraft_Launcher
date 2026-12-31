@@ -408,10 +408,10 @@ class ModelCardsController(QObject):
 def __getattr__(name):
     if name != 'ModelCardsPanel':
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class ModelCardsPanel(QuickSurface):
-        """Standalone QuickSurface wrapper; keeps the legacy QWidget page API."""
+    class ModelCardsPanel(QuickWindow):
+        """Standalone Qt Quick wrapper; keeps the legacy page API."""
 
         changed = Signal()
 

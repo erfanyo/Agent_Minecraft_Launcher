@@ -70,9 +70,9 @@ def budget_stats(allocation, history_dir=None):
 def __getattr__(name):
     if name != 'MemoryMeter':
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class MemoryMeter(QuickSurface):
+    class MemoryMeter(QuickWindow):
         def __init__(self, allocation, history_dir=None, parent=None):
             self.allocation = allocation
             self.history_dir = history_dir

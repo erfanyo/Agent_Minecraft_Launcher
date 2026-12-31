@@ -62,7 +62,10 @@ SettingsPage {
         id: permissionPicker; objectName: "permissionPicker"
         Layout.fillWidth: true; model: page.permissions; selectedKey: page.permission
         onActivated: page.permissionRequested(currentValue)
-        ToolTip.visible: hovered; ToolTip.text: page.labels.permissionHint
+        AppToolTip {
+            visible: parent.hovered
+            text: page.labels.permissionHint
+        }
     }
     InlineConfirm {
         objectName: "permissionConfirm"
@@ -86,7 +89,10 @@ SettingsPage {
     SettingsPage.PreferenceSwitch {
         id: visionSwitch; objectName: "vision"
         colors: page.colors; checked: page.vision; text: page.labels.vision
-        ToolTip.visible: hovered; ToolTip.text: page.labels.visionHint
+        AppToolTip {
+            visible: parent.hovered
+            text: page.labels.visionHint
+        }
         onToggled: { page.vision = checked; page.edited() }
     }
     Hint { text: page.labels.visionHint }

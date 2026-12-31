@@ -250,10 +250,10 @@ def __getattr__(name):
     # The QuickSurface wrapper is legacy/test-only; production reads properties/controllers.
     if name != "AISettingsForm":
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class AISettingsForm(QuickSurface):
-        """Standalone QuickSurface wrapper; keeps the legacy widget page API."""
+    class AISettingsForm(QuickWindow):
+        """Standalone Qt Quick wrapper; keeps the legacy page API."""
 
         changed = Signal()
 

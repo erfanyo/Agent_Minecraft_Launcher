@@ -41,8 +41,10 @@ Rectangle {
                     Layout.fillWidth: true; implicitHeight: 38
                     enabled: modelData || card.offlineAllowed
                     HoverHandler { id: hover; enabled: !option.modelData }
-                    ToolTip.visible: !modelData && hover.hovered
-                    ToolTip.text: card.offlineHint
+                    AppToolTip {
+                        visible: !option.modelData && hover.hovered
+                        text: card.offlineHint
+                    }
                     radius: 9; color: card.colors.btn_bg
                     border.color: modelData === card.online ? card.colors.accent : card.colors.panel_border
                     ActionButton { anchors.fill: parent; anchors.rightMargin: 36; colors: card.colors; text: option.modelData ? card.labels.online : card.labels.offline; onClicked: card.action(option.modelData ? "online" : "offline","") }
@@ -156,6 +158,7 @@ Rectangle {
         objectName: "accountMenu"
         popupType: Popup.Window
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        onClosed: card.lastAccountMenuToggle = Date.now()
         implicitWidth: 236
         topPadding: 6; bottomPadding: 6; leftPadding: 6; rightPadding: 6
         background: Rectangle {
@@ -256,7 +259,10 @@ Rectangle {
         id: shirt; objectName: "skinButton"; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 5
         visible: !card.server; width: 32; height: 32
         icon.source: card.labels.shirt; icon.color: card.colors.text; Accessible.name: card.labels.skin
-        ToolTip.visible: hovered; ToolTip.text: card.labels.skin
+        AppToolTip {
+            visible: parent.hovered
+            text: card.labels.skin
+        }
         onClicked: card.action("skin","")
     }
 }

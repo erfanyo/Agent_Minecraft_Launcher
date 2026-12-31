@@ -50,7 +50,7 @@ def test_embedded_recent_screenshots_narrow_multiselect_and_cancel(qtbot, qapp, 
     game, ordered = make_game(tmp_path)
     before = {path: (digest(path), path.stat().st_mtime_ns) for path in ordered}
     view = ChatView()
-    qtbot.addWidget(view)
+    request.addfinalizer(lambda s=view: (s.close(), s.deleteLater(), QApplication.processEvents()))
     composer = _ChatInput(view)
     view.resize(300, 640)
     view.show()
@@ -186,11 +186,11 @@ def test_embedded_recent_screenshots_narrow_multiselect_and_cancel(qtbot, qapp, 
     assert view.grab().save(str(folder / "embedded-wide.png"))
 
 
-def test_empty_screenshots_page_hint_and_disabled_add(qtbot, qapp, tmp_path):
+def test_empty_screenshots_page_hint_and_disabled_add(qtbot, qapp, tmp_path, request):
     game = tmp_path / "empty-game"
     (game / "screenshots").mkdir(parents=True)
     view = ChatView()
-    qtbot.addWidget(view)
+    request.addfinalizer(lambda s=view: (s.close(), s.deleteLater(), QApplication.processEvents()))
     view.resize(300, 560)
     view.show()
     QTest.qWait(120)

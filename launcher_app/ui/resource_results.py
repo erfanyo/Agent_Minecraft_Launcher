@@ -95,9 +95,9 @@ def __getattr__(name):
     # Legacy QQuickWidget result list; production ResourceResultsModel renders in QML.
     if name != "ResourceResults":
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+    from launcher_app.ui.workspace.quick_window import QuickWindow
 
-    class ResourceResults(QuickSurface):
+    class ResourceResults(QuickWindow):
         currentItemChanged = Signal(object, object)
 
         def __init__(self):

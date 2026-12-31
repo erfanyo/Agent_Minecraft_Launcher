@@ -6,9 +6,9 @@ from tests.unit.legacy_resource_browser import ResourceBrowser
 pytestmark = pytest.mark.ui
 
 
-def test_refresh_retains_list_reports_failure_and_ignores_old_response(qtbot, monkeypatch):
+def test_refresh_retains_list_reports_failure_and_ignores_old_response(qtbot, monkeypatch, request):
     browser = ResourceBrowser('mod', 'Mod', 'mods', lambda *args: None, lambda *args: None)
-    qtbot.addWidget(browser)
+    request.addfinalizer(browser.deleteLater)
     hit = {'source': 'modrinth', 'slug': 'old', 'title': 'Existing resource'}
     browser._fill_results([hit])
     callbacks = []
@@ -33,9 +33,9 @@ def test_refresh_retains_list_reports_failure_and_ignores_old_response(qtbot, mo
     assert not browser.search_state.property("busy")
 
 
-def test_refresh_restores_selected_resource_when_still_compatible(qtbot, monkeypatch):
+def test_refresh_restores_selected_resource_when_still_compatible(qtbot, monkeypatch, request):
     browser = ResourceBrowser('mod', 'Mod', 'mods', lambda *args: None, lambda *args: None)
-    qtbot.addWidget(browser)
+    request.addfinalizer(browser.deleteLater)
     monkeypatch.setattr(browser, '_async', lambda *args, **kwargs: None)
     hit = {'source': 'modrinth', 'slug': 'same', 'title': 'Same resource'}
     browser._fill_results([hit])
@@ -50,11 +50,11 @@ def test_refresh_restores_selected_resource_when_still_compatible(qtbot, monkeyp
 
 
 @pytest.mark.parametrize('kind', ['mod', 'shader', 'resourcepack', 'datapack', 'modpack'])
-def test_target_drives_only_version_sensitive_resource_filters(qtbot, monkeypatch, kind):
+def test_target_drives_only_version_sensitive_resource_filters(qtbot, monkeypatch, kind, request):
     from unittest.mock import Mock
     browser = ResourceBrowser(kind, kind, 'mods', lambda *args: None, lambda *args: None,
                               is_modpack=kind == 'modpack')
-    qtbot.addWidget(browser)
+    request.addfinalizer(browser.deleteLater)
     inst = {'id': 'fabric-target', 'base': '1.21.1', 'loader': 'fabric'}
     browser._target_getter = lambda: (inst, None)
     browser._search_params = ('existing',)
@@ -78,10 +78,10 @@ def test_target_drives_only_version_sensitive_resource_filters(qtbot, monkeypatc
 @pytest.mark.parametrize('kind,folder', [('mod', 'mods'), ('modpack', 'downloads'),
                                        ('shader', 'shaderpacks'), ('datapack', 'datapacks'),
                                        ('resourcepack', 'resourcepacks')])
-def test_all_categories_offer_platform_filter_without_changing_loaders(qtbot, kind, folder, monkeypatch):
+def test_all_categories_offer_platform_filter_without_changing_loaders(qtbot, kind, folder, monkeypatch, request):
     browser = ResourceBrowser(kind, kind, folder, lambda *args: None, lambda *args: None,
                               is_modpack=kind == 'modpack')
-    qtbot.addWidget(browser)
+    request.addfinalizer(browser.deleteLater)
     assert [key for key, label in browser.sources] == ['all', 'modrinth', 'curseforge']
     loader_values = browser.loader_values
     assert 'fabric' in loader_values and 'forge' in loader_values
@@ -90,9 +90,9 @@ def test_all_categories_offer_platform_filter_without_changing_loaders(qtbot, ki
     assert browser.constraints.property('loaderEnabled') == (kind in ('mod', 'modpack'))
 
 
-def test_merged_results_keep_file_source_and_platform_pagination(qtbot):
+def test_merged_results_keep_file_source_and_platform_pagination(qtbot, request):
     browser = ResourceBrowser('shader', 'shader', 'shaderpacks', lambda *args: None, lambda *args: None)
-    qtbot.addWidget(browser)
+    request.addfinalizer(browser.deleteLater)
     def hit(platform):
         return {'source': platform, 'slug': platform, 'title': platform, 'description': ''}
     browser._apply_search_page({'hits': [hit('modrinth'), hit('curseforge')],
@@ -103,10 +103,10 @@ def test_merged_results_keep_file_source_and_platform_pagination(qtbot):
     assert [browser.result_list.item(i).data(Qt.ItemDataRole.UserRole)['source'] for i in range(2)] == ['modrinth', 'curseforge']
 
 
-def test_search_filters_use_exact_versions_and_reach_search_api(qtbot, monkeypatch):
+def test_search_filters_use_exact_versions_and_reach_search_api(qtbot, monkeypatch, request):
     from unittest.mock import Mock
     browser = ResourceBrowser('mod', 'Mod', 'mods', lambda *args: None, lambda *args: None)
-    qtbot.addWidget(browser)
+    request.addfinalizer(browser.deleteLater)
     browser.populate_game_versions({'versions': [
         {'id': '1.21.1', 'type': 'release'}, {'id': '1.20.1', 'type': 'release'}]})
     assert browser.game_versions == ['', '1.21.1', '1.20.1']
@@ -124,10 +124,10 @@ def test_search_filters_use_exact_versions_and_reach_search_api(qtbot, monkeypat
     assert browser.ver_combo.parentWidget() is browser.download_section
 
 
-def test_selected_file_download_and_star_are_in_detail(qtbot, monkeypatch, tmp_path):
+def test_selected_file_download_and_star_are_in_detail(qtbot, monkeypatch, tmp_path, request):
     received = []
     browser = ResourceBrowser('shader', 'Shader', 'shaderpacks', lambda *args: received.append(args), lambda *args: None)
-    qtbot.addWidget(browser)
+    request.addfinalizer(browser.deleteLater)
     file = {'file_id': 20, 'label': 'Actual shader file', 'filename': 'shader.zip', 'game_versions': ['1.20.1']}
     def complete(key, work, done, **kwargs):
         if key[0] == 'ver': done([file])
@@ -146,9 +146,9 @@ def test_selected_file_download_and_star_are_in_detail(qtbot, monkeypatch, tmp_p
     assert received[0][3] == str(tmp_path)
 
 
-def test_target_selection_keeps_search_filters(qtbot, monkeypatch):
+def test_target_selection_keeps_search_filters(qtbot, monkeypatch, request):
     browser = ResourceBrowser('mod', 'Mod', 'mods', lambda *args: None, lambda *args: None)
-    qtbot.addWidget(browser)
+    request.addfinalizer(browser.deleteLater)
     browser.populate_game_versions({'versions': [{'id': '1.20.1', 'type': 'release'}]})
     browser.constraints.setProperty('versionIndex', browser.game_versions.index('1.20.1'))
     browser.constraints.setProperty('loaderIndex', browser.loader_values.index('forge'))
@@ -158,9 +158,9 @@ def test_target_selection_keeps_search_filters(qtbot, monkeypatch):
     assert browser._current_loader() == 'forge'
 
 
-def test_detail_filters_match_declared_loader_and_mc(qtbot):
+def test_detail_filters_match_declared_loader_and_mc(qtbot, request):
     browser = ResourceBrowser('mod', 'Mod', 'mods', lambda *args: None, lambda *args: None)
-    qtbot.addWidget(browser)
+    request.addfinalizer(browser.deleteLater)
     records = [
         {'label': 'Fabric new', 'id': 'a', 'loaders': ['fabric'], 'game_versions': ['1.21.1']},
         {'label': 'Forge old', 'id': 'b', 'loaders': ['forge'], 'game_versions': ['1.20.1']},
@@ -180,9 +180,9 @@ def test_detail_filters_match_declared_loader_and_mc(qtbot):
     assert browser._current_loader() is None
 
 
-def test_many_versions_scroll_in_bounded_popup(qtbot):
+def test_many_versions_scroll_in_bounded_popup(qtbot, request):
     browser = ResourceBrowser('mod', 'Mod', 'mods', lambda *args: None, lambda *args: None)
-    qtbot.addWidget(browser)
+    request.addfinalizer(browser.deleteLater)
     browser.resize(1000, 700)
     browser.download_section.show()
     browser._fill_versions([{'label': f'File {i}', 'id': str(i), 'loaders': ['forge'],
@@ -200,9 +200,9 @@ def test_many_versions_scroll_in_bounded_popup(qtbot):
     popup.close()
 
 
-def test_missing_compatibility_tags_are_not_inferred(qtbot):
+def test_missing_compatibility_tags_are_not_inferred(qtbot, request):
     browser = ResourceBrowser('shader', 'Shader', 'shaderpacks', lambda *args: None, lambda *args: None)
-    qtbot.addWidget(browser)
+    request.addfinalizer(browser.deleteLater)
     browser._fill_versions([{'label': 'Untagged', 'id': 'unknown'},
         {'label': 'Tagged', 'id': 'known', 'game_versions': ['1.20.1']}])
     assert len(browser.file_records) == 2
@@ -213,10 +213,10 @@ def test_missing_compatibility_tags_are_not_inferred(qtbot):
     assert browser._selected_file()['id'] == 'known'
 
 
-def test_long_description_scrolls_without_moving_download_section(qtbot):
+def test_long_description_scrolls_without_moving_download_section(qtbot, request):
     from PySide6.QtCore import QPoint
     browser = ResourceBrowser('mod', 'Mod', 'mods', lambda *args: None, lambda *args: None)
-    qtbot.addWidget(browser)
+    request.addfinalizer(browser.deleteLater)
     browser.resize(1050, 740)
     browser.desc.setProperty('original', 'A long resource description with instructions.\n' * 150)
     browser.desc.setProperty("loaded", True)
@@ -233,11 +233,11 @@ def test_long_description_scrolls_without_moving_download_section(qtbot):
     assert browser.description.rootObject() is browser.desc
 
 
-def test_cf_bookmark_hydrates_and_downloads_using_actual_resource_type(qtbot, monkeypatch):
+def test_cf_bookmark_hydrates_and_downloads_using_actual_resource_type(qtbot, monkeypatch, request):
     from tests.unit.legacy_resource_browser import FavoriteBrowser
     from unittest.mock import Mock
     browser = FavoriteBrowser('mod', '收藏', 'mods', lambda *args: None, lambda *args: None)
-    qtbot.addWidget(browser)
+    request.addfinalizer(browser.deleteLater)
     project = {'source': 'curseforge', 'curseforge_id': 123, 'slug': 'curseforge-123',
                'title': 'Fresh title', 'description': 'Fresh description', 'project_type': 'shader'}
     lookup = Mock(return_value=project)
@@ -256,10 +256,10 @@ def test_cf_bookmark_hydrates_and_downloads_using_actual_resource_type(qtbot, mo
     assert browser.fav_btn.isEnabled()
 
 
-def test_failed_bookmark_lookup_preserves_reference(qtbot, monkeypatch):
+def test_failed_bookmark_lookup_preserves_reference(qtbot, monkeypatch, request):
     from tests.unit.legacy_resource_browser import FavoriteBrowser
     browser = FavoriteBrowser('mod', '收藏', 'mods', lambda *args: None, lambda *args: None)
-    qtbot.addWidget(browser)
+    request.addfinalizer(browser.deleteLater)
     monkeypatch.setattr(browser, '_async', lambda key, work, done, **kwargs: done(None))
     bookmark = {'slug': 'curseforge-123', 'source': 'curseforge', 'title': 'Saved label',
                 '_favorite_ref': {'source': 'curseforge', 'project_id': '123'}}
@@ -271,11 +271,11 @@ def test_failed_bookmark_lookup_preserves_reference(qtbot, monkeypatch):
     assert '收藏标记仍保留' in browser.desc.property("emptyText")
 
 
-def test_cf_star_saves_reference_and_toggles(qtbot, monkeypatch, tmp_path):
+def test_cf_star_saves_reference_and_toggles(qtbot, monkeypatch, tmp_path, request):
     import launcher_app.core.favorites as favorites
     monkeypatch.setattr(favorites, '_path', lambda: str(tmp_path / 'favorites.json'))
     browser = ResourceBrowser('mod', 'Mod', 'mods', lambda *args: None, lambda *args: None)
-    qtbot.addWidget(browser)
+    request.addfinalizer(browser.deleteLater)
     browser._current = {'source': 'curseforge', 'slug': 'curseforge-123', 'curseforge_id': 123, 'title': 'Test'}
     browser._fav_current()
     assert favorites.is_favorited(favorites.load(), favorites.DEFAULT_FOLDER, 'curseforge-123')
@@ -285,12 +285,12 @@ def test_cf_star_saves_reference_and_toggles(qtbot, monkeypatch, tmp_path):
     assert browser.favorite_button.property('text') == '☆'
 
 
-def test_favorite_page_has_project_list_and_shared_download_hooks(qtbot, monkeypatch, tmp_path):
+def test_favorite_page_has_project_list_and_shared_download_hooks(qtbot, monkeypatch, tmp_path, request):
     from launcher_app.ui.resource_center import ResourceBrowserController, ResourceCenter
     import launcher_app.core.favorites as favorites
     monkeypatch.setattr(favorites, '_path', lambda: str(tmp_path / 'favorites.json'))
     center = ResourceCenter(auto_load_versions=False)
-    qtbot.addWidget(center)
+    request.addfinalizer(center.deleteLater)
     assert center.favorite_browser.split.count() == 2
     assert center.favorite_browser.description.rootObject() is center.favorite_browser.desc
     assert len(center._folder_names) == 1
@@ -300,9 +300,9 @@ def test_favorite_page_has_project_list_and_shared_download_hooks(qtbot, monkeyp
     assert center.favorite_browser.custom_dir == str(tmp_path)
 
 
-def test_resource_links_show_source_and_explicit_cross_platform_search(qtbot):
+def test_resource_links_show_source_and_explicit_cross_platform_search(qtbot, request):
     browser = ResourceBrowser('mod', 'Mod', 'mods', lambda *args: None, lambda *args: None)
-    qtbot.addWidget(browser)
+    request.addfinalizer(browser.deleteLater)
     html = browser._resource_links({'source':'curseforge','curseforge_id':10}, 'A & B')
     assert '>MC百科</a>' in html
     assert '>CurseForge</a>' in html
@@ -314,7 +314,7 @@ def test_resource_links_show_source_and_explicit_cross_platform_search(qtbot):
     assert '>CurseForge 搜索</a>' in html
 
 
-def test_favorites_load_on_open_restore_icons_and_filter_by_actual_type(qtbot, monkeypatch, tmp_path):
+def test_favorites_load_on_open_restore_icons_and_filter_by_actual_type(qtbot, monkeypatch, tmp_path, request):
     from launcher_app.ui.resource_center import FavoriteBrowserQmlController, ResourceCenter
     import launcher_app.core.favorites as favorites
     from unittest.mock import Mock
@@ -333,7 +333,7 @@ def test_favorites_load_on_open_restore_icons_and_filter_by_actual_type(qtbot, m
             done(work())
     monkeypatch.setattr(FavoriteBrowserQmlController, '_async', complete)
     center = ResourceCenter(auto_load_versions=False)
-    qtbot.addWidget(center)
+    request.addfinalizer(center.deleteLater)
     assert lookup.call_count == 0
     center.switch_to(7)
     assert lookup.call_count == 2
@@ -356,11 +356,11 @@ def test_favorites_load_on_open_restore_icons_and_filter_by_actual_type(qtbot, m
     assert lookup.call_count == 2
     assert 'icon_url' not in favorites.load()[favorites.DEFAULT_FOLDER]['curseforge-123']
 
-def test_manifest_prepares_only_open_category_and_reuses_unchanged_tree(qtbot, monkeypatch):
+def test_manifest_prepares_only_open_category_and_reuses_unchanged_tree(qtbot, monkeypatch, request):
     from tests.unit.legacy_resource_browser import ResourceBrowser
     from launcher_app.ui.resource_center import ResourceBrowserController, ResourceCenter
     center = ResourceCenter(auto_load_versions=False)
-    qtbot.addWidget(center)
+    request.addfinalizer(center.deleteLater)
     center.show()
     requested = []
     monkeypatch.setattr(ResourceBrowserController, 'do_search', lambda self: requested.append(self.project_type))
@@ -386,7 +386,7 @@ def test_manifest_prepares_only_open_category_and_reuses_unchanged_tree(qtbot, m
     tree.toggle(snapshot_row)
     assert sum(r['data'].get('id') == '24w01a' for r in tree.rows) == 1
 
-def test_plugin_store_loads_on_first_visit_and_keeps_selection_explicit(qtbot, monkeypatch):
+def test_plugin_store_loads_on_first_visit_and_keeps_selection_explicit(qtbot, monkeypatch, request):
     from launcher_app.extensions import plugin_manager
     from launcher_app.ui.resource_center import ResourceCenter
 
@@ -398,7 +398,7 @@ def test_plugin_store_loads_on_first_visit_and_keeps_selection_explicit(qtbot, m
     monkeypatch.setattr(ResourceCenter, "_registries", lambda self: [{"url": "https://example.org/plugins.json"}])
     monkeypatch.setattr(plugin_manager, "list_remote_plugins", fetch)
     center = ResourceCenter(auto_load_versions=False)
-    qtbot.addWidget(center)
+    request.addfinalizer(center.deleteLater)
     assert not calls
     center.switch_to(8)
     qtbot.waitUntil(lambda: len(center._store_entries) == 1)

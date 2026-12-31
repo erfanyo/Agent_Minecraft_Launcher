@@ -4,7 +4,7 @@ from unittest.mock import patch
 import pytest
 from PySide6.QtCore import QObject, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QComboBox, QLineEdit, QMessageBox
+from PySide6.QtWidgets import QComboBox, QApplication, QLineEdit, QMessageBox
 
 from launcher_app.ai.preferences_form import AISettingsForm
 
@@ -19,7 +19,7 @@ def choose(root, name, value):
     picker.activated.emit(index)
 
 
-def test_preference_roundtrip_preserves_zero_and_connection_ownership(qtbot):
+def test_preference_roundtrip_preserves_zero_and_connection_ownership(qtbot, request):
     settings = {
         "ai_source": "local", "ai_strategy": "local_first", "ai_permission": "readonly",
         "ai_response_style": "technical", "context_window": 32768, "ai_multimodal": True,
@@ -27,7 +27,7 @@ def test_preference_roundtrip_preserves_zero_and_connection_ownership(qtbot):
         "ai_in_game_quota_exempt": "Steve,Alex", "ai_api_key": "must-not-be-rewritten",
     }
     form = AISettingsForm(settings)
-    qtbot.addWidget(form)
+    request.addfinalizer(form.deleteLater)
     root = form.rootObject()
     assert form.findChildren(QComboBox) == [] and form.findChildren(QLineEdit) == []
     assert root.property("quota") == 0 and root.property("cooldown") == 0
@@ -54,9 +54,9 @@ def test_preference_roundtrip_preserves_zero_and_connection_ownership(qtbot):
     assert form.values()["ai_in_game_quota_exempt"] == "Owner"
 
 
-def test_workspace_permission_confirmation(qtbot):
+def test_workspace_permission_confirmation(qtbot, request):
     form = AISettingsForm({"ai_permission": "readonly"})
-    qtbot.addWidget(form)
+    request.addfinalizer(form.deleteLater)
     root = form.rootObject()
     choose(root, "permissionPicker", "workspace_write")
     assert root.property("permissionConfirmPending") is True
@@ -75,12 +75,12 @@ def test_workspace_permission_confirmation(qtbot):
     assert form.values()["ai_permission"] == "workspace_write"
 
 
-def test_settings_center_quick_form_uses_existing_autosave(qtbot):
+def test_settings_center_quick_form_uses_existing_autosave(qtbot, request):
     from settings.center import SettingsCenter
     with patch.object(SettingsCenter, "_refresh_java_list"), \
          patch("launcher_app.extensions.plugin_manager.discover_plugins_meta", return_value={}):
         center = SettingsCenter({"ai_configured": True})
-    qtbot.addWidget(center)
+    request.addfinalizer(center.deleteLater)
     assert center.ai_form.rootObject().findChild(QObject, "strategyPicker") is not None
     assert center.ai_form.rootObject().findChild(QObject, "translationModel") is not None
     center.shell.switch_to(center.shell.stack.indexOf(center.ai_form))
@@ -98,7 +98,7 @@ def test_settings_center_quick_form_uses_existing_autosave(qtbot):
 
 def test_preference_layout_and_visual_artifacts(qtbot, request):
     form = AISettingsForm({"ai_configured": True, "ai_in_game": "on", "ai_in_game_quota": 0})
-    qtbot.addWidget(form)
+    request.addfinalizer(form.deleteLater)
     form.rootObject().setProperty("explainLimits", True)
     from pathlib import Path
     folder = Path(request.config.getoption("--ui-artifacts")) / "ai-preferences"
@@ -117,12 +117,12 @@ def test_preference_layout_and_visual_artifacts(qtbot, request):
     assert form.grab().save(str(folder / "narrow.png"))
 
 
-def test_translation_models_refresh_and_roundtrip(qtbot):
+def test_translation_models_refresh_and_roundtrip(qtbot, request):
     configured = {"ai_model_providers": {}}
     with patch("launcher_app.ai.model_registry.RESOURCES", {}), \
          patch("launcher_app.ai.model_registry.is_downloaded", return_value=False):
         form = AISettingsForm({}, model_settings=lambda: configured)
-        qtbot.addWidget(form)
+        request.addfinalizer(form.deleteLater)
         root = form.rootObject()
         assert len(root.property("translationModels")) == 1
         configured["ai_model_providers"] = {
@@ -136,12 +136,12 @@ def test_translation_models_refresh_and_roundtrip(qtbot):
         "kind": "api", "provider": "deepseek", "model": "deepseek-chat"}
 
 
-def test_quick_archive_scan_keeps_native_file_dialog_and_notice(qtbot, tmp_path):
+def test_quick_archive_scan_keeps_native_file_dialog_and_notice(qtbot, tmp_path, request):
     archive = tmp_path / "pack.zip"
     archive.write_bytes(b"zip")
     from launcher_app.ui.security_settings import SecuritySettingsForm
     form = SecuritySettingsForm({})
-    qtbot.addWidget(form)
+    request.addfinalizer(form.deleteLater)
     root = form.rootObject()
     result = {"message": "扫描完成", "report_path": str(tmp_path / "report.txt")}
     with patch("launcher_app.ui.security_settings.pick_file",
@@ -162,7 +162,7 @@ def test_embedded_connection_model_menu_and_narrow_layout(qtbot, request):
     from launcher_app.ai.quick_settings import ConnectionForm
 
     view = ChatView()
-    qtbot.addWidget(view)
+    request.addfinalizer(lambda s=view: (s.close(), s.deleteLater(), QApplication.processEvents()))
     composer = _ChatInput(view)
     view.resize(300, 640)
     view.show()

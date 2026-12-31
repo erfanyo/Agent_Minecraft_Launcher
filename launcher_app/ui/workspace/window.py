@@ -249,12 +249,32 @@ class MainWindow(WindowFrame, SessionActions, LibraryActions, TaskActions, Works
         # ---- 插件注册的主标签页(与下载新资源平级) ----
         try:
             import launcher_app.extensions.plugin_manager as plugin_manager
-            from launcher_app.extensions.qml_page import QmlPage
+            from launcher_app.extensions.qml_page import QmlPage, LegacyWidgetPage
+            from PySide6.QtCore import QObject
             for _label, _build in plugin_manager.MAIN_TABS:
                 try:
                     descriptor = getattr(_build, "__self__", None)
+                    if isinstance(descriptor, LegacyWidgetPage):
+                        # 老第三方 QWidget 插件独立窗口补丁：QWidget 在独立顶层窗口打开，
+                        # 共享 QML 场景里放一个按钮占位页负责唤起它。
+                        from PySide6.QtWidgets import QMainWindow
+                        widget = descriptor.build_fn()
+                        win = QMainWindow(self)
+                        win.setWindowTitle(_label)
+                        win.setCentralWidget(widget)
+                        win.resize(800, 600)
+                        name = f"plugin:{_label}"
+                        item = shell.create_inline_page(
+                            'import QtQuick\nimport QtQuick.Controls.Basic\n'
+                            'Button { objectName: "legacyOpen"; text: "在独立窗口打开" }',
+                            name=name)
+                        btn = item.findChild(QObject, "legacyOpen")
+                        if btn is not None:
+                            btn.clicked.connect(lambda w=win: (w.show(), w.raise_()))
+                        self.main_tabs.add_inline_page(item, name, _label)
+                        continue
                     if not isinstance(descriptor, QmlPage):
-                        # 2.0 只接受 QML 页面；外部插件的 QWidget 工厂已在注册阶段拒绝。
+                        # 2.0 只接受 QML 页面；外部插件的 QWidget 工厂已包装为独立窗口。
                         continue
                     name = f"plugin:{_label}"
                     item = shell.create_inline_page(descriptor.source, name=name)

@@ -20,7 +20,10 @@ SettingsPage {
     Heading { text: labels.budget }
     SettingsPage.PreferenceSwitch {
         colors: page.colors; checked: page.automatic; text: labels.auto
-        ToolTip.visible: hovered; ToolTip.text: labels.autoHint
+        AppToolTip {
+            visible: parent.hovered
+            text: page.labels.autoHint
+        }
         onToggled: { page.automatic = checked; page.budgetChanged(); page.edited() }
     }
     RowLayout {

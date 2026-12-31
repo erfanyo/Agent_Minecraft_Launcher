@@ -1,5 +1,5 @@
 """Transient, non-interactive status notices anchored to the draggable launcher ball."""
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QRect, QTimer
 from math import ceil
 
 
@@ -85,75 +85,32 @@ class StatusBubbleScene(QObject):
         self.error = False
 
 
-def __getattr__(name):
-    if name != 'StatusBubble':
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from launcher_app.ui.workspace.quick_surface import QuickSurface
+class StatusBubble(StatusBubbleScene):
+    """Direct-construction QML status bubble for tests and legacy callers.
 
-    class StatusBubble(QuickSurface):
-        def __init__(self, ball):
-            super().__init__('StatusBubble.qml', {}, ball.parentWidget())
-            self.ball = ball
-            self.error = False
-            self.timer = QTimer(self)
-            self.timer.setSingleShot(True)
-            self.timer.timeout.connect(self._expire)
-            self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            self.hide()
-            ball.installEventFilter(self)
-            self.parentWidget().installEventFilter(self)
+    Anchored to the shared shell's ``statusBubble`` item instead of a standalone
+    QQuickWidget; widget-style helpers keep the old call surface.
+    """
 
-        def report_status(self, message):
-            if self.error and self.timer.isActive():
-                return
-            self.report(message, message.startswith(("失败", "错误", "异常", "下载失败", "❌")))
+    def __init__(self, ball):
+        super().__init__(ball, ball.parentWidget())
 
-        def report(self, message, error):
-            if not message or not self.ball.isVisible() or self.window().isMinimized():
-                return
-            if self.error and self.timer.isActive() and not error:
-                return
-            self.error = error
-            color = danger_color() if error else success_color()
-            root = self.rootObject()
-            root.setProperty("outline", color)
-            root.setProperty("marker", "!" if error else "✓")
-            root.setProperty("message", " ".join(message.split()))
-            self.setAccessibleName(message)
-            self._place()
-            self.show()
-            self.raise_()
-            self.timer.start(5000 if error else 2000)
+    def rootObject(self):
+        return self.bubble
 
-        def _place(self):
-            host = self.parentWidget()
-            root = self.rootObject()
-            width = min(max(1, host.width() - 8), 340, ceil(root.property("naturalWidth")))
-            self.setFixedWidth(width)
-            root.setWidth(width)
-            self.setFixedHeight(ceil(root.property("naturalHeight")))
-            rect = self.ball.geometry()
-            x = rect.left() - self.width() - 6
-            if x < 4:
-                x = rect.right() + 7
-            x = max(0, min(x, host.width() - self.width()))
-            y = rect.center().y() - self.height() // 2
-            if x < rect.right() and x + self.width() > rect.left():
-                y = rect.top() - self.height() - 4 if rect.top() > self.height() else rect.bottom() + 4
-            self.move(x, max(0, min(y, host.height() - self.height())))
+    def isVisible(self):
+        return bool(self.bubble.property("visible"))
 
-        def eventFilter(self, obj, event):
-            if self.isVisible() and event.type() in (QEvent.Type.Move, QEvent.Type.Resize):
-                self._place()
-            if event.type() == QEvent.Type.Hide:
-                self.timer.stop()
-                self.error = False
-                self.hide()
-            return super().eventFilter(obj, event)
+    def isHidden(self):
+        return not self.bubble.property("visible")
 
-        def _expire(self):
-            self.hide()
-            self.error = False
-    globals()['StatusBubble'] = StatusBubble
-    return StatusBubble
+    def geometry(self):
+        return QRect(int(self.bubble.property("x")), int(self.bubble.property("y")),
+                     int(self.bubble.property("width")), int(self.bubble.property("height")))
+
+    def parentWidget(self):
+        return self.shell
+
+    def follow(self):
+        """Re-anchor to the ball; QML ball moves are property sets, not events."""
+        self._place()

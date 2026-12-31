@@ -31,7 +31,10 @@ ColumnLayout {
             }
         }
         HoverHandler { id: hover }
-        ToolTip.visible: hover.hovered; ToolTip.text: meter.stats.hint
+        AppToolTip {
+            visible: hover.hovered && meter.stats.hint.length > 0
+            text: meter.stats.hint
+        }
     }
     Label { Layout.fillWidth: true; text: meter.stats.description; color: meter.colors.text; wrapMode: Text.Wrap; textFormat: Text.PlainText }
 }

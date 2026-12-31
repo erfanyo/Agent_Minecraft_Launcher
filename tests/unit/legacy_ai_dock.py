@@ -154,7 +154,8 @@ class AIChatDock(AIChatController, QWidget):
         _bind_ai_chat(self, parent, settings, self.history, self.input, floating_host=True)
 
         container = self.history
-        self.setWidget(container)
+        # The QQuickView chat scene is wrapped for the QWidget body layout.
+        self.setWidget(QWidget.createWindowContainer(container))
         self._container = container
         self._dock_header = _DockHeader(self, self.tabs, self.history)
         self._dock_header.skills_button.clicked.connect(self.open_skill_manager)

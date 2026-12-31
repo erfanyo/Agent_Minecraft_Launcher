@@ -34,7 +34,7 @@ SettingsPage {
             ActionButton {
                 required property var modelData
                 text: modelData.label; colors: page.colors
-                ToolTip.visible: hovered; ToolTip.text: modelData.flag
+                tipText: modelData.flag
                 onClicked: page.chooseGc(modelData.flag)
             }
         }
