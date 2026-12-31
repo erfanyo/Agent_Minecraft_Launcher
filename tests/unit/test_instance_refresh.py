@@ -36,6 +36,7 @@ class RefreshTests(unittest.TestCase):
             for history, expected in (([str(current)], str(Path(root, 'default'))),
                                       ([str(current), str(Path(root, 'other'))], str(Path(root, 'other')))):
                 owner = SimpleNamespace(_game_dir_key=VersionHome._game_dir_key,
+                                        _dialog_parent=lambda: None,
                                         _fill_game_dir_combo=Mock(), refresh_requested=Mock())
                 with patch('settings.load_settings', return_value={
                         'game_dir': str(current), 'game_dirs_history': history}), \
