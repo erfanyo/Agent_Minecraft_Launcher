@@ -1,5 +1,15 @@
 # 下一版本发布清单
 
+## 2.0.1 已正式发布（2027-01-01）
+
+- 正式版：https://github.com/erfanyo/Agent_Minecraft_Launcher/releases/tag/v2.0.1 ，已公开、非预发布，latest API 已指向 v2.0.1。
+- 发布源码和标签固定 `33da63301d8235dac6718a7769c26093528ec350`。手动 CI `53031123416` 的 Windows/Linux smoke、三平台完整测试（含 150% 缩放）及 Windows/Linux 成品构建全部通过；发布草稿工作流 `53082973103` 通过，标签目标与上述源码一致。
+- Windows 标准版 87,734,711 字节，SHA256 `7ccb6d0123495eb868bc5fca6d1031101b229ff4eb319459c0cc62cad3d73766`；Linux 包 121,804,988 字节，SHA256 `ab1e0e38c1f9957260d64a0ea3fdf615dddce996b2c7f84584058626dd7295f0`。
+- 17 个远端附件与本地大小、GitHub 服务器 SHA256 逐项一致；6 份远端附件 GPG 分离签名及桌面全量清单签名通过从 `erfanyo.asc` 导入的独立公钥环验证，公开密钥指纹 `D2D10D7F7FC3E2AFFA7688E91A8999329DC65331`。`THIRD_PARTY_NOTICES.md` 在草稿阶段替换为本地 bundle 的 CRLF 版本，与桌面/`dist/AMCL-2.0.1/` 逐字节一致（内容与仓库 LF 版相同）。
+- 本轮按 1.2.0/2.0.0 标准构建，手动 CI 使用 `include_local_ai=false`，没有生成预装本地 AI 运行包；标准版可在设置中自动下载固定版本运行环境与模型。Windows 构建日志记录成品启动检查“exe 可启动，且内置组件完整”；本机因火绒会挂起后台脚本派生的未签名 EXE，未重复本地启动成品冒烟，未修改火绒设置。
+- 本机已验证发布文件留在 `dist/AMCL-2.0.1/`（17 个平铺发布附件）和 `dist/AMCL_2.0.1/`（桌面结构镜像）；桌面 `AMCL_2.0.1/` 按 1.2.0 结构包含 Windows版、Linux版、BridgeMod（可选）、许可证、校验信息、玩家说明和使用说明，共 27 个文件；全量清单 25 条并经 GPG 签名。未创建网盘分享。
+- 本记录是发布后的文档补充，不改变已发布成品；`RELEASE_NOTES_2.0.1.md` 在签名后未再修改，桌面副本与 Release 附件逐字节一致。
+
 ## 2.0.0 已正式发布（2026-12-31）
 
 - 正式版：https://github.com/erfanyo/Agent_Minecraft_Launcher/releases/tag/v2.0.0 ，已公开、非预发布，latest API 已指向 v2.0.0。
